@@ -6,6 +6,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '2.1',
+    date: '09.11.2026',
+    changes: [
+      'Mehrere benannte Spielstände mit automatischer Speicherung und Übernahme des bisherigen Spielstands',
+      'Spielstände laden, umbenennen und löschen; Sicherungskopien sowie Datei-Export und -Import',
+      'Menüpause stoppt die gesamte Welt und bleibt nach einem Tabwechsel erhalten',
+      'Natürlicher Regen funktioniert wieder; Wetteranzeige unterscheidet Prognose und laufenden Regen',
+      'Regen zu jeder Uhrzeit, 2-6 Spieltage Abstand nach Regenende und zufällige Dauer je Regenart',
+      'Gewitter dauern höchstens 6 Stunden, Dauerregen bis zu 3 Tage; Regen wird mitgespeichert',
+      'Fehlende Materialsymbole ergänzt; neue Inventarsymbole für Kokosnuss und Feuerstein',
+      'Kokosnuss und Feuerstein in der Spielwelt verkleinert',
+    ],
+  },
+  {
     version: '2.0',
     date: '16.06.2026',
     changes: [

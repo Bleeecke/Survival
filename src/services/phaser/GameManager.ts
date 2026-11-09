@@ -1,3 +1,4 @@
+import { randomRainDuration, nextRainTime } from '../../utils/rain';
 import { buildTrails, drawTrails, type TrailSegment } from './TrailArt';
 import { findSite, expansionTarget, planConstruction } from '../game/ConstructionSystem';
 import { buildWidth } from '../../data/construction';
@@ -69,6 +70,7 @@ export class GameManager {
   private placementTileX = -1;
   private placementTileY = -1;
   private isRaining = false;
+  private devRainActive = false;
   private rainTimer = 0;
   private rainType: 'drizzle'|'shower'|'rain'|'downpour'|'storm'|'long_rain' = 'rain';
   private rainDuration = 2000; // ticks
@@ -411,6 +413,8 @@ export class GameManager {
       this.updateFog(player.x, player.y, SIGHT_DAY);
     }
 
+    useGameStore.getState().setRaining(false);
+
     // Rain scheduling — nextRainDay is persisted in store, so reloads don't defer rain
     {
       const startDay = Math.floor(useGameStore.getState().elapsedTime / DAY_DURATION_MS);
@@ -432,7 +436,7 @@ export class GameManager {
     this.gameUnsubscribe = useGameStore.subscribe((state, prev) => {
       if (state.isPaused !== prev.isPaused) {
         if (state.isPaused) this.gameLoop.pause();
-        else this.gameLoop.resume();
+        else if (!document.hidden) this.gameLoop.resume();
       }
     });
 
@@ -476,7 +480,7 @@ export class GameManager {
       this.game?.loop.wake();
       this.game?.loop.resetDelta(); // discard accumulated time while tab was hidden
       this.skipFrames = 3;
-      this.gameLoop.resume();
+      if (!useGameStore.getState().isPaused) this.gameLoop.resume();
     }
   };
 
@@ -563,6 +567,8 @@ export class GameManager {
     const g = texture
       ? this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4, texture).setOrigin(0.5, layout.base / layout.height)
       : this.scene.add.graphics();
+    // Keep small ground resources proportional; inventory SVGs retain their full size.
+    if (texture && (res.type === 'flint' || res.type === 'coconut')) g.setScale(0.7);
     const depthTy = (res.type === 'large_tree' || res.type === 'banyan_tree') ? res.y + 1 : res.y;
     g.setDepth(this.objectDepth(res.x, depthTy));
     if (g instanceof Phaser.GameObjects.Graphics) {
@@ -2635,7 +2641,8 @@ export class GameManager {
   }
 
   private onUpdate(rawDelta: number) {
-    if (!this.scene) return;
+    const state = useGameStore.getState();
+    if (!this.scene || state.isPaused || state.phase !== 'playing' || document.hidden) return;
     this.updateWorldVisibility();
     this.updateConstructionArt();
 
@@ -2825,16 +2832,6 @@ export class GameManager {
     long_rain: { drops: 150, speedMin: 5,  speedMax: 8,  lenMin: 8,  lenMax: 13, diagonal: 0.2, overlayAlpha: 0.16, soundVol: 0.10, fadeTicks: 600, label: 'Langer Regen' },
   };
 
-  // ticks per rain type (1 game day = 6000 ticks)
-  private static readonly RAIN_DURATIONS: Record<string, [number, number]> = {
-    drizzle:   [300,  600],   // 30min–1h game
-    shower:    [500,  1000],  // ~1–2h game
-    rain:      [1000, 2000],  // ~2–4h game
-    downpour:  [250,  500],   // ~30–60min game, intense
-    storm:     [800,  1500],  // ~1.5–3h game
-    long_rain: [3000, 6000],  // half–full game day
-  };
-
   private pickRainType(): void {
     const types = ['drizzle','shower','rain','downpour','storm','long_rain'] as const;
     const weights = [2, 3, 4, 1, 1, 1]; // drizzle & shower more common
@@ -2844,8 +2841,7 @@ export class GameManager {
       r -= weights[i];
       if (r <= 0) { this.rainType = types[i]; break; }
     }
-    const [min, max] = GameManager.RAIN_DURATIONS[this.rainType];
-    this.rainDuration = min + Math.floor(Math.random() * (max - min));
+    this.rainDuration = randomRainDuration(this.rainType) / 100;
     this.initRainDrops();
     if (this.rainType === 'storm') {
       this.lightningTimer = 0;
@@ -2864,7 +2860,7 @@ export class GameManager {
     if (devRain) {
       alpha = 1;
     } else {
-      const fade = cfg.fadeTicks;
+      const fade = Math.min(cfg.fadeTicks, this.rainDuration / 3);
       if (this.rainTimer < fade) {
         alpha = this.rainTimer / fade;
       } else if (this.rainTimer > this.rainDuration - fade) {
@@ -4107,56 +4103,73 @@ export class GameManager {
     }
     this.lastGameDay = currentDay;
 
-    // Rain trigger — checked every tick so it fires as soon as daytime arrives
-    const nextRainDay = useGameStore.getState().nextRainDay;
-    if (!this.isRaining && currentDay >= nextRainDay) {
-      const rainHour = (gameState.elapsedTime % DAY_DURATION_MS) / DAY_DURATION_MS * 24;
-      if (rainHour >= 15 && rainHour < 22) {
-        const worldState = useWorldStore.getState();
-        this.pickRainType();
-        this.isRaining = true;
-        this.rainTimer = 0;
-        const containers = worldState.world?.structures.filter(s => s.type === 'water_container') ?? [];
-        for (const c of containers) worldState.updateStructure(c.id, { fuel: 2 });
-        if (GameManager.FIRE_EXTINGUISHING_TYPES.has(this.rainType)) this.extinguishCampfires();
-        useGameStore.getState().setNextRainDay(currentDay + 3 + Math.floor(Math.random() * 4));
-        this.checkRainKnowledge();
-      }
-    }
-
-    // Dev rain toggle
-    const devRain = useGameStore.getState().devRain;
-    if (devRain) {
-      if (!this.isRaining) {
-        this.pickRainType();
-        this.isRaining = true;
-        this.rainTimer = 0;
-        const containers = useWorldStore.getState().world?.structures.filter(s => s.type === 'water_container') ?? [];
-        for (const c of containers) useWorldStore.getState().updateStructure(c.id, { fuel: 2 });
-        if (GameManager.FIRE_EXTINGUISHING_TYPES.has(this.rainType)) this.extinguishCampfires();
-        this.checkRainKnowledge();
-      } else {
-        this.rainTimer = 500; // keep in full-rain zone
-      }
-    } else if (this.isRaining) {
-      // devRain turned off → stop instantly
-      this.isRaining = false;
-      this.stopRain();
-    }
-
-    // Natural rain duration
-    if (this.isRaining && !devRain) {
-      this.rainTimer++;
-      if (this.rainTimer > this.rainDuration) {
-        this.isRaining = false;
-        this.stopRain();
-      }
-    }
+    this.updateWeather(gameState.elapsedTime);
 
     const saveNow = Date.now();
     if (saveNow - this.lastSaveTime > this.autoSaveInterval) {
       this.lastSaveTime = saveNow;
     }
+  }
+
+  private updateWeather(elapsedTime: number) {
+    const state = useGameStore.getState();
+    const devRain = state.devRain;
+    const rainStarted = () => {
+      const worldState = useWorldStore.getState();
+      const containers = worldState.world?.structures.filter(s => s.type === 'water_container') ?? [];
+      for (const c of containers) worldState.updateStructure(c.id, { fuel: 2 });
+      if (GameManager.FIRE_EXTINGUISHING_TYPES.has(this.rainType)) this.extinguishCampfires();
+      this.checkRainKnowledge();
+    };
+
+    if (devRain) {
+      if (!this.devRainActive) {
+        this.pickRainType();
+        this.isRaining = true;
+        rainStarted();
+      }
+      this.rainTimer = this.rainDuration / 2;
+    } else {
+      if (this.devRainActive) {
+        this.isRaining = false;
+        this.stopRain();
+      }
+      let event = state.rainEvent;
+      if (event && elapsedTime >= event.end) {
+        state.setRainEvent(null);
+        event = null;
+        this.isRaining = false;
+        this.stopRain();
+      }
+      let nextAt = state.nextRainAt;
+      if (nextAt == null) {
+        // Preserve legacy scheduled days, but remove the old afternoon-only window.
+        nextAt = state.nextRainDay * DAY_DURATION_MS + Math.random() * DAY_DURATION_MS;
+        state.setNextRainAt(nextAt);
+      }
+      if (!event && elapsedTime >= nextAt) {
+        this.pickRainType();
+        event = { type: this.rainType, start: elapsedTime, end: elapsedTime + this.rainDuration * 100 };
+        state.setRainEvent(event);
+        state.setNextRainAt(nextRainTime(event.end));
+        this.isRaining = true;
+        rainStarted();
+      }
+      if (event) {
+        // Restore the same rain after reload without refilling containers or repeating insights.
+        if (!this.isRaining || this.rainType !== event.type) {
+          this.rainType = event.type;
+          this.initRainDrops();
+          this.lightningTimer = 0;
+          this.nextLightning = 200 + Math.floor(Math.random() * 400);
+        }
+        this.rainDuration = (event.end - event.start) / 100;
+        this.rainTimer = Math.max(0, (elapsedTime - event.start) / 100);
+        this.isRaining = true;
+      }
+    }
+    this.devRainActive = devRain;
+    if (useGameStore.getState().isRaining !== this.isRaining) state.setRaining(this.isRaining);
   }
 
   private gatherResource() {

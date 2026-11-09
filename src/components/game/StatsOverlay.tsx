@@ -40,6 +40,7 @@ function StatRow({ icon, label, pct, barColor, warn }: {
 
 export default function StatsOverlay() {
   const stats       = usePlayerStore(s => s.player.stats);
+  const isRaining   = useGameStore(s => s.isRaining);
   const elapsedTime = useGameStore(s => s.elapsedTime);
   const worldSeed   = useWorldStore(s => s.world?.seed ?? 0);
   const hunger      = stats.hunger      ?? 0;
@@ -49,7 +50,8 @@ export default function StatsOverlay() {
 
   const day     = Math.floor(elapsedTime / DAY_DURATION_MS);
   const weather = getDayWeatherType(worldSeed, day);
-  const meta    = WEATHER_META[weather];
+  const meta    = isRaining ? { ...WEATHER_META.rainy, label: 'Regen' }
+    : weather === 'rainy' ? { ...WEATHER_META.rainy, label: 'Regen m\u00f6glich' } : WEATHER_META[weather];
 
   const healthColor = stats.health > 60 ? 'bg-green-500' : stats.health > 30 ? 'bg-yellow-500' : stats.health > 15 ? 'bg-orange-500' : 'bg-red-600';
   const tempWarn    = temperature < 30 || temperature > 70;

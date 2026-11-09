@@ -1,3 +1,7 @@
+import { createNewGame, saveCurrent } from '../../services/saves/saveManager';
+import { useCraftingStore } from '../../store/craftingStore';
+import { useJournalStore } from '../../store/journalStore';
+import SaveSlotsModal from './SaveSlotsModal';
 import { useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
 import { usePlayerStore } from '../../store/playerStore';
@@ -10,6 +14,9 @@ import { resolveIslandSettings } from '../../data/islandConfig';
 import { CHANGELOG, CURRENT_VERSION, CURRENT_DATE } from '../../data/changelog';
 
 export default function MainMenu() {
+  const [showSaves, setShowSaves] = useState(false);
+  const [saveName, setSaveName] = useState('Meine Insel');
+  const [creating, setCreating] = useState(false);
   const [showOptions,   setShowOptions]   = useState(false);
   const [showChangelog, setShowChangelog] = useState(false);
   const [islandSettings, setIslandSettings] = useState(() => resolveIslandSettings());
@@ -25,7 +32,9 @@ export default function MainMenu() {
   const resetTutorial   = useTutorialStore(s => s.resetTutorial);
   const hasSave         = !!useWorldStore(s => s.world);
 
-  const handleNewGame = () => {
+  const handleNewGame = async () => {
+    if (creating) return;
+    setCreating(true);
     let world;
     try {
       const text = islandSeed.trim();
@@ -35,18 +44,27 @@ export default function MainMenu() {
       setGenerationError('');
     } catch (error) {
       setGenerationError(error instanceof Error ? error.message : 'Die Insel konnte nicht erstellt werden.');
+      setCreating(false);
       return;
     }
-    resetGame();
-    resetPlayer();
-    resetWorld();
-    resetTutorial();
-    initPlayer('Player');
-    initializeWorld(world);
-    usePlayerStore.getState().movePlayer(world.spawnX, world.spawnY);
-    const skipIntro = useGameStore.getState().devMode;
-    useGameStore.getState().setIsNewGame(!skipIntro);
-    setPhase('playing');
+    try {
+      await createNewGame(saveName, () => {
+        resetGame();
+        useCraftingStore.setState({ job: null, failures: {}, message: '' });
+        useJournalStore.getState().reset();
+        resetPlayer();
+        resetWorld();
+        resetTutorial();
+        initPlayer('Player');
+        initializeWorld(world);
+        usePlayerStore.getState().movePlayer(world.spawnX, world.spawnY);
+        const skipIntro = useGameStore.getState().devMode;
+        useGameStore.getState().setIsNewGame(!skipIntro);
+      });
+      setPhase('playing');
+    } catch (error) {
+      setGenerationError(error instanceof Error ? error.message : 'Spielstand konnte nicht erstellt werden.');
+    } finally { setCreating(false); }
   };
 
   const handleLoadGame = () => {
@@ -98,23 +116,32 @@ export default function MainMenu() {
         <div className="flex flex-col items-center gap-4">
           <IslandSettingsPanel settings={islandSettings} onChange={setIslandSettings} seed={islandSeed} onSeedChange={setIslandSeed} />
           {generationError && <p role="alert" className="max-w-sm text-sm text-red-300">{generationError}</p>}
+          <label className="flex w-56 flex-col gap-1 text-left text-sm text-slate-300">
+            Name des neuen Spielstands
+            <input value={saveName} maxLength={60} onChange={e => setSaveName(e.target.value)} className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-white" />
+          </label>
           <button
+            disabled={creating || !saveName.trim()}
             onClick={handleNewGame}
             className="w-56 py-3 bg-green-700 hover:bg-green-600 text-white font-bold rounded-xl transition-colors text-lg"
           >
-            New Game
+            {creating ? 'Wird erstellt ...' : 'Neues Spiel'}
           </button>
 
           <button
             onClick={handleLoadGame}
-            disabled={!hasSave}
+            disabled={!hasSave || creating}
             className={`w-56 py-3 font-bold rounded-xl transition-colors text-lg ${
               hasSave
                 ? 'bg-blue-700 hover:bg-blue-600 text-white'
                 : 'bg-slate-700 text-slate-500 cursor-not-allowed'
             }`}
           >
-            Continue
+            Weiterspielen
+          </button>
+
+          <button disabled={creating} onClick={() => { void saveCurrent().then(() => setShowSaves(true)).catch(error => setGenerationError(String(error))); }} className="w-56 rounded-xl bg-blue-900 py-3 text-lg font-bold text-white hover:bg-blue-800">
+            Spielstände laden
           </button>
 
           <button
@@ -130,6 +157,7 @@ export default function MainMenu() {
         )}
       </div>
 
+      {showSaves && <SaveSlotsModal onClose={() => setShowSaves(false)} />}
       {showOptions   && <OptionsModal onClose={() => setShowOptions(false)} />}
     </div>
   );

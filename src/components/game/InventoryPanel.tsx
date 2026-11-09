@@ -1,3 +1,4 @@
+import { RESOURCE_ICONS as ITEM_ICON } from '../../data/resourceIcons';
 import ResourceIcon from './ResourceIcon';
 import { itemCondition } from '../../services/game/inventory';
 import { QUALITY_LABELS } from '../../data/craftingBalance';
@@ -457,72 +458,3 @@ export default function InventoryPanel() {
     </div>
   );
 }
-
-const ITEM_ICON: Record<string, string> = {
-  // Materialien
-  wood:             '🪵',
-  stone:            '🪨',
-  sticks:           '🌿',
-  pebbles:          '⚪',
-  leaves:           '🍃',
-  flint:            '🔺',
-  driftwood:        '🪵',
-  shells:           '🐚',
-  palm_leaf:        '🌴',
-  fiber:            '🧵',
-  vine:             '🌱',
-  rope:             '🪢',
-  plank:            '🪵',
-  iron_ore:         '🟤',
-  iron_bar:         '🔩',
-  tree_resin:       '🫙',
-  coconut:          '🥥',
-  coconut_shell:    '🥥',
-  coconut_water:    '🥤',
-  // Essen & Trinken
-  food:             '🫐',
-  water:            '💧',
-  fish:             '🐟',
-  mushroom:         '🍄',
-  exotic_fruit:     '🍈',
-  herbs:            '🌿',
-  turtle_meat:      '🐢',
-  turtle_shell:     '🐚',
-  cooked_turtle:    '🍖',
-  crab_meat:        '🦀',
-  cooked_crab:      '🦀',
-  boar_meat:        '🥩',
-  cooked_boar:      '🥩',
-  cooked_food:      '🍖',
-  cooked_fish_meal: '🍽️',
-  cooked_mushroom:  '🥘',
-  herbal_remedy:    '🩹',
-  smoked_meat:      '🥩',
-  dried_fish:       '🐟',
-  dried_fruit:      '🍊',
-  obsidian:         '⬛',
-  granite:          '🪨',
-  // Werkzeuge
-  flint_knife:      '🔪',
-  stone_axe:        '🪓',
-  stone_pickaxe:    '⛏️',
-  stone_spear:      '🗡️',
-  improved_axe:     '🪓',
-  improved_pickaxe: '⛏️',
-  iron_axe:         '🪓',
-  iron_pickaxe:     '⛏️',
-  fishing_rod:      '🎣',
-  torch:            '🔦',
-  water_container:  '🪣',
-  // Strukturen (im Inventar vor dem Platzieren)
-  campfire:         '🔥',
-  palm_shelter:     '⛺',
-  wooden_shelter:   '🏠',
-  workbench:        '🪚',
-  log_cabin:        '🏡',
-  bed:              '🛏️',
-  storage_box:      '📦',
-  farm_plot:        '🌾',
-  furnace:          '🏭',
-};
-

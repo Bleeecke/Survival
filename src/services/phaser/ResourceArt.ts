@@ -148,11 +148,19 @@ export function drawResourceArt(g: Phaser.GameObjects.Graphics, type: string, cx
       }
     }
   } else if (type === 'flint') {
-    shadow(19);
-    polygon(0x293b3e, [[-9, 0], [-7, -7], [2, -13], [8, -7], [7, 0], [0, 3]]);
-    polygon(0x809698, [[-7, -7], [2, -13], [0, -4], [-6, -1]]);
-    polygon(0xc2cbb8, [[-7, -7], [2, -13], [-1, -9]]);
-    polygon(0x526c72, [[0, -4], [2, -13], [8, -7], [7, 0]]);
+    shadow(24);
+    // Dark flint core with a pale weathered cortex and sharp, chipped faces.
+    polygon(0xb1aa91, [[-12, -5], [-10, -16], [-4, -23], [4, -24], [11, -15], [12, -6], [5, 1], [-5, 2]]);
+    polygon(0x303a40, [[-10, -5], [-8, -15], [-2, -21], [4, -22], [9, -14], [10, -6], [4, 0], [-4, 1]]);
+    polygon(0x687b83, [[-8, -15], [-2, -21], [4, -22], [1, -13], [-5, -8]]);
+    polygon(0x465962, [[1, -13], [4, -22], [9, -14], [10, -6], [4, -3]]);
+    polygon(0x1e2a31, [[-5, -8], [1, -13], [4, -3], [-4, 1], [-10, -5]]);
+    polygon(0x93a3a5, [[-8, -15], [-2, -21], [-3, -17], [-6, -12]]);
+    g.lineStyle(0.85, 0xa8b8b7, 0.85);
+    g.lineBetween(cx - 5, base - 8, cx + 1, base - 13);
+    g.lineBetween(cx + 1, base - 13, cx + 7, base - 9);
+    g.lineStyle(0.8, 0x73888e, 0.8);
+    g.lineBetween(cx - 5, base - 8, cx - 3, base - 4);
   } else if (type === 'pebbles') {
     shadow(21);
     for (let i = 0; i < 3; i++) {
@@ -178,10 +186,24 @@ export function drawResourceArt(g: Phaser.GameObjects.Graphics, type: string, cx
     }
     g.fillStyle(0xcec193); g.fillEllipse(cx, base - 1, 6, 4);
   } else if (type === 'coconut') {
-    shadow(17);
-    g.fillStyle(0x59422e); g.fillEllipse(cx, base - 5, 14, 13);
-    g.fillStyle(0xb29661); g.fillEllipse(cx - 2, base - 7, 9, 8);
-    g.fillStyle(0x443b2c); g.fillCircle(cx + 2, base - 7, 1.2);
+    shadow(23);
+    // Whole, closed fruit: an oval husk with longitudinal fibres, no white cut face.
+    polygon(0x493224, [[-10, -4], [-12, -12], [-9, -20], [-3, -24], [4, -23], [10, -17], [12, -9], [8, -2], [0, 1]]);
+    polygon(0x89603b, [[-10, -11], [-7, -19], [-2, -23], [4, -21], [8, -15], [8, -7], [3, -2], [-4, -2]]);
+    polygon(0xa67b47, [[-8, -13], [-5, -19], [-1, -22], [2, -19], [3, -11], [-1, -5], [-5, -5]]);
+    g.lineStyle(0.9, 0xc39960, 0.8);
+    for (const [x1, y1, x2, y2] of [[-6, -15, -3, -20], [-5, -10, -3, -15], [-2, -6, 0, -12], [2, -15, 1, -19]]) {
+      g.lineBetween(cx + x1, base + y1, cx + x2, base + y2);
+    }
+    g.lineStyle(0.85, 0x573c28, 0.9);
+    g.lineBetween(cx + 5, base - 18, cx + 7, base - 12);
+    g.lineBetween(cx + 7, base - 11, cx + 5, base - 5);
+    g.lineBetween(cx - 8, base - 7, cx - 5, base - 3);
+    g.fillStyle(0x392a22);
+    g.fillEllipse(cx - 2, base - 21, 2.8, 1.8);
+    g.fillEllipse(cx + 1.3, base - 21, 2, 1.5);
+    g.fillEllipse(cx - 0.3, base - 18.5, 2, 1.8);
+
   }
   return true;
 }

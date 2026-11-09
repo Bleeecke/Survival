@@ -290,3 +290,144 @@ test('convex and concave corners meet without seams and stay stable during camer
   assert.deepEqual(a.parts, b.parts);
   for (const [x, y] of a.bounds) assert.ok(Number.isFinite(x) && Number.isFinite(y));
 });
+
+
+test('pause freezes the complete world update and survives returning to the browser tab', () => {
+  const source = fs.readFileSync(require.resolve('../src/services/phaser/GameManager.ts'), 'utf8');
+  const ast = ts.createSourceFile('GameManager.ts', source, ts.ScriptTarget.Latest, true);
+  const cls = ast.statements.find(ts.isClassDeclaration);
+  const methods = cls.members.filter(m => ['onUpdate', 'onVisibilityChange'].includes(m.name?.getText(ast))).map(m => m.getText(ast));
+  const js = ts.transpileModule(`class Preview { ${methods.join('\n')} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const state = { isPaused: true, phase: 'playing' };
+  const doc = { hidden: false };
+  const preview = new Function('useGameStore', 'document', `${js}; return new Preview();`)({ getState: () => state }, doc);
+  let resumed = 0, paused = 0, worldUpdates = 0;
+  Object.assign(preview, {
+    scene: {}, skipFrames: 0, updateConstructionArt() {},
+    updateWorldVisibility() { worldUpdates++; },
+    game: { loop: { sleep() {}, wake() {}, resetDelta() {} } },
+    gameLoop: { pause() { paused++; }, resume() { resumed++; } },
+  });
+  for (let i = 0; i < 600; i++) preview.onUpdate(100);
+  assert.equal(worldUpdates, 0);
+  doc.hidden = true;
+  preview.onVisibilityChange();
+  doc.hidden = false;
+  preview.onVisibilityChange();
+  assert.equal(paused, 1);
+  assert.equal(resumed, 0, 'tab return must preserve the open pause menu');
+  state.isPaused = false;
+  preview.onVisibilityChange();
+  assert.equal(resumed, 1);
+  preview.onUpdate(16); // tab-return frame is skipped after viewport maintenance
+  assert.equal(worldUpdates, 1, 'normal gameplay resumes after closing the menu');
+  state.phase = 'menu';
+  preview.onUpdate(100);
+  assert.equal(worldUpdates, 1, 'main menu must not simulate the world');
+  state.phase = 'playing'; doc.hidden = true;
+  preview.onUpdate(100);
+  assert.equal(worldUpdates, 1, 'hidden tabs must not simulate the world');
+});
+
+
+function rainFixture(overrides = {}) {
+  const source = fs.readFileSync(require.resolve('../src/services/phaser/GameManager.ts'), 'utf8');
+  const ast = ts.createSourceFile('GameManager.ts', source, ts.ScriptTarget.Latest, true);
+  const cls = ast.statements.find(ts.isClassDeclaration);
+  const method = cls.members.find(m => m.name?.getText(ast) === 'updateWeather').getText(ast).replaceAll('GameManager.', 'Preview.');
+  const js = ts.transpileModule(`class Preview { ${method} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const state = { nextRainDay: 2, nextRainAt: 1200000, rainEvent: null, devRain: false, isRaining: false,
+    setNextRainAt(time) { this.nextRainAt = time; }, setRainEvent(event) { this.rainEvent = event; },
+    setRaining(value) { this.isRaining = value; }, ...overrides };
+  const filled = [];
+  const world = { world: { structures: [{ id: 'collector', type: 'water_container' }] }, updateStructure(id, value) { filled.push([id, value]); } };
+  const { nextRainTime } = require('../src/utils/rain.ts');
+  const Preview = new Function('useGameStore', 'useWorldStore', 'DAY_DURATION_MS', 'nextRainTime', `${js}; return Preview;`)(
+    { getState: () => state }, { getState: () => world }, 600000, nextRainTime);
+  Preview.FIRE_EXTINGUISHING_TYPES = new Set(['rain']);
+  const preview = new Preview();
+  const counts = { stops: 0, knowledge: 0 };
+  Object.assign(preview, { isRaining: false, devRainActive: false, rainTimer: 0,
+    pickRainType() { this.rainType = 'rain'; this.rainDuration = 1000; }, initRainDrops() {},
+    stopRain() { counts.stops++; }, checkRainKnowledge() { counts.knowledge++; }, extinguishCampfires() {} });
+  return { state, preview, filled, counts };
+}
+
+test('rain can start throughout the day, persists until its end, and schedules 2-6 dry days', () => {
+  for (const hour of [0, 3, 9, 14, 18, 23.99]) {
+    const at = 600000 * (2 + hour / 24);
+    const { state, preview, filled, counts } = rainFixture({ nextRainAt: at });
+    preview.updateWeather(at - 1);
+    assert.equal(preview.isRaining, false);
+    preview.updateWeather(at);
+    assert.equal(preview.isRaining, true);
+    assert.equal(state.isRaining, true);
+    assert.equal(filled.length, 1);
+    assert.equal(counts.knowledge, 1);
+    const event = state.rainEvent;
+    assert.ok(state.nextRainAt - event.end >= 2 * 600000);
+    assert.ok(state.nextRainAt - event.end <= 6 * 600000);
+    preview.updateWeather(event.end - 1);
+    assert.equal(preview.isRaining, true);
+    preview.updateWeather(event.end);
+    assert.equal(preview.isRaining, false);
+    assert.equal(state.isRaining, false);
+    assert.equal(state.rainEvent, null);
+  }
+});
+
+test('multi-day rain restores its remaining duration without repeating rewards', () => {
+  const event = { type: 'long_rain', start: 1200000, end: 3000000 };
+  const { state, preview, filled, counts } = rainFixture({ rainEvent: event, nextRainAt: 5000000 });
+  preview.updateWeather(2400000);
+  assert.equal(preview.isRaining, true);
+  assert.equal(preview.rainType, 'long_rain');
+  assert.equal(preview.rainTimer, 12000);
+  assert.equal(preview.rainDuration, 18000);
+  assert.equal(filled.length, 0);
+  assert.equal(counts.knowledge, 0);
+  assert.equal(state.rainEvent, event);
+  preview.updateWeather(event.end);
+  assert.equal(preview.isRaining, false);
+});
+
+test('dev rain does not replace or reschedule the saved natural weather', () => {
+  const { state, preview } = rainFixture({ nextRainAt: 5000000, devRain: true });
+  preview.updateWeather(1200000);
+  preview.updateWeather(9000000);
+  assert.equal(preview.isRaining, true);
+  assert.equal(state.nextRainAt, 5000000);
+  assert.equal(state.rainEvent, null);
+  state.devRain = false;
+  preview.updateWeather(1300000);
+  assert.equal(preview.isRaining, false);
+});
+
+test('rain duration boundaries match each type and dry intervals permit any clock hour', () => {
+  const { RAIN_HOURS, randomRainDuration, nextRainTime } = require('../src/utils/rain.ts');
+  const original = Math.random;
+  try {
+    for (const [type, [min, max]] of Object.entries(RAIN_HOURS)) {
+      Math.random = () => 0;
+      assert.equal(randomRainDuration(type), min * 600000 / 24);
+      Math.random = () => 1 - Number.EPSILON;
+      assert.ok(Math.abs(randomRainDuration(type) - max * 600000 / 24) < 0.00001);
+    }
+    assert.equal(RAIN_HOURS.storm[1], 6);
+    assert.equal(RAIN_HOURS.long_rain[1], 72);
+    assert.ok(RAIN_HOURS.downpour[1] < 1);
+    for (let hour = 0; hour < 24; hour++) {
+      Math.random = () => hour / 96;
+      assert.ok(Math.abs(nextRainTime(0) / 600000 - (2 + hour / 24)) < 0.000001);
+    }
+  } finally { Math.random = original; }
+});
+
+test('legacy rain schedules get a persisted clock time instead of an afternoon window', () => {
+  const { state, preview } = rainFixture({ nextRainAt: null });
+  preview.updateWeather(0);
+  const scheduled = state.nextRainAt;
+  assert.ok(scheduled >= 1200000 && scheduled < 1800000);
+  preview.updateWeather(100);
+  assert.equal(state.nextRainAt, scheduled);
+});

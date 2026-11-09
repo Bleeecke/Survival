@@ -1,3 +1,4 @@
+import type { RainEvent } from '../utils/rain';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { GamePhase, Difficulty } from '../types';
@@ -62,6 +63,8 @@ interface GameStore {
   // Dev mode
   devMode: boolean;
   freeCraft: boolean;
+  isRaining: boolean;
+  setRaining: (raining: boolean) => void;
   devRain: boolean;
   toggleDevMode: () => void;
   toggleFreeCraft: () => void;
@@ -76,6 +79,10 @@ interface GameStore {
   setAwakeningBlur: (v: number) => void;
   setIsNewGame: (v: boolean) => void;
 
+  nextRainAt: number | null;
+  rainEvent: RainEvent | null;
+  setNextRainAt: (time: number) => void;
+  setRainEvent: (event: RainEvent | null) => void;
   nextRainDay: number;
   setNextRainDay: (day: number) => void;
 
@@ -100,6 +107,10 @@ export const useGameStore = create<GameStore>()(
       isPaused: false,
       elapsedTime: 0,
       score: 0,
+      nextRainAt: null,
+      rainEvent: null,
+      setNextRainAt: (time) => set({ nextRainAt: time }),
+      setRainEvent: (event) => set({ rainEvent: event }),
       nextRainDay: 2,
       setNextRainDay: (day) => set({ nextRainDay: day }),
       showSleepMenu: false,
@@ -118,6 +129,8 @@ export const useGameStore = create<GameStore>()(
       hoverSince: null,
       devMode: false,
       freeCraft: false,
+      isRaining: false,
+      setRaining: (raining) => set({ isRaining: raining }),
       devRain: false,
       toggleDevMode: () => set(s => ({ devMode: !s.devMode })),
       toggleFreeCraft: () => set(s => ({ freeCraft: !s.freeCraft })),
@@ -177,11 +190,14 @@ export const useGameStore = create<GameStore>()(
       reset: () =>
         set({
           phase: 'menu',
+          isRaining: false,
           difficulty: 'normal',
           isPaused: false,
           elapsedTime: 225_000,
           score: 0,
           nextRainDay: 2,
+          nextRainAt: null,
+          rainEvent: null,
           showSleepMenu: false,
           sleepQuality: 'outdoor' as 'cabin' | 'shelter' | 'spot' | 'outdoor',
           gatherMenuOpen: false,
@@ -202,14 +218,15 @@ export const useGameStore = create<GameStore>()(
     {
       name: 'survival-game-save',
       partialize: (s) => {
-        const { isAwakening, awakeningBlur, isNewGame, devRain, freeCraft,
+        const { isAwakening, awakeningBlur, isNewGame, devRain, isRaining, setRaining, freeCraft,
                 setAwakening, setAwakeningBlur, setIsNewGame, setDevRain, toggleFreeCraft, toggleDevMode, toggleDevRain, ...rest } = s;
-        void isAwakening; void awakeningBlur; void isNewGame; void devRain; void freeCraft;
+        void isAwakening; void awakeningBlur; void isNewGame; void devRain; void isRaining; void setRaining; void freeCraft;
         void setAwakening; void setAwakeningBlur; void setIsNewGame; void setDevRain; void toggleFreeCraft; void toggleDevMode; void toggleDevRain;
         return rest;
       },
       onRehydrateStorage: () => (state) => {
         if (state) {
+          state.isRaining = false;
           state.isAwakening = false;
           state.awakeningBlur = 0;
           state.isNewGame = false;
