@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useJournalStore } from '../../store/journalStore';
 import { RECIPES } from '../../data/recipes';
 import { craftingSystem } from '../../services/game/CraftingSystem';
 import { usePlayerStore } from '../../store/playerStore';
@@ -58,6 +59,7 @@ export default function TechbaumModal({ onClose }: { onClose: () => void }) {
   usePlayerStore(s => s.knownMaterials);
   usePlayerStore(s => s.player.skills);
   usePlayerStore(s => s.player.equipment);
+  useJournalStore(s => s.discoveryProgress);
 
   // All non-structure, non-campfire recipes — grouped by category
   const allRecipes = RECIPES.filter(r => !STRUCTURE_IDS.has(r.id));

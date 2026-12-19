@@ -10,6 +10,9 @@ import { KNOWLEDGE_LABELS } from '../../data/knowledge';
 import { SKILL_LABELS, DEFAULT_SKILLS } from '../../types/skills';
 import { usePlayerStore } from '../../store/playerStore';
 import { useGameStore } from '../../store/gameStore';
+import { isBuildDiscovered, RESOURCE_NAMES, type DiscoveryProgress } from '../../data/discoveries';
+import { useJournalStore } from '../../store/journalStore';
+import ResourceIcon from './ResourceIcon';
 
 // ── item name lookup ────────────────────────────────────────────────
 const ITEM_NAMES: Record<string, string> = {
@@ -36,11 +39,11 @@ function getVisibility(
   knownMaterials: string[],
   knowledge: Record<string, boolean>,
   skills: ReturnType<typeof usePlayerStore.getState>['player']['skills'],
+  progress: DiscoveryProgress | null,
   freeCraft: boolean,
 ): 'hidden' | 'locked' | 'available' {
   if (freeCraft) return 'available';
-  if (def.requiredKnowledge.some(f => !knowledge[f])) return 'hidden';
-  if (def.visibleWhenSeen.length > 0 && !def.visibleWhenSeen.some(m => knownMaterials.includes(m))) return 'hidden';
+  if (!isBuildDiscovered(def, knownMaterials, knowledge, progress)) return 'hidden';
   const missingS = def.requiredSkills.some(r => (skills?.[r.skill]?.level ?? 1) < r.level);
   return missingS ? 'locked' : 'available';
 }
@@ -52,6 +55,7 @@ export default function BuildBar() {
 
   const inventory      = usePlayerStore(s => s.player.inventory);
   const knownMaterials = usePlayerStore(s => s.knownMaterials);
+  const progress = useJournalStore(s => s.discoveryProgress);
   useWorldStore(s => s.world?.structures);
   useWorldStore(s => s.world?.droppedItems);
   usePlayerStore(s => s.player.x);
@@ -68,7 +72,7 @@ export default function BuildBar() {
   const visibleFor = (cat: BuildCategory) =>
     BUILD_DEFINITIONS
       .filter(d => d.category === cat)
-      .filter(d => getVisibility(d, knownMaterials, knowledge, skills, freeCraft) !== 'hidden');
+      .filter(d => getVisibility(d, knownMaterials, knowledge, skills, progress, freeCraft) !== 'hidden');
 
   const openDefs = openCategory ? visibleFor(openCategory) : [];
 
@@ -103,6 +107,7 @@ export default function BuildBar() {
                 knowledge={knowledge}
                 skills={skills}
                 freeCraft={freeCraft}
+                locked={getVisibility(def, knownMaterials, knowledge, skills, progress, freeCraft) === 'locked'}
                 onSelect={() => {
                   enterPlacement(def.id);
                   setOpenCategory(null);
@@ -122,7 +127,7 @@ export default function BuildBar() {
           const { icon, label } = BUILD_CATEGORY_LABELS[cat];
           const isOpen = openCategory === cat;
           const buildableCount = items.filter(d =>
-            getVisibility(d, knownMaterials, knowledge, skills, freeCraft) === 'available'
+            getVisibility(d, knownMaterials, knowledge, skills, progress, freeCraft) === 'available'
           ).length;
 
           return (
@@ -156,18 +161,15 @@ export default function BuildBar() {
 
 // ── BuildCard (compact horizontal card in the expanded panel) ────────
 
-function BuildCard({ def, inventory, knowledge, skills, freeCraft, onSelect }: {
+function BuildCard({ def, inventory, knowledge, skills, freeCraft, locked, onSelect }: {
   def: BuildDefinition;
   inventory: ReturnType<typeof usePlayerStore.getState>['player']['inventory'];
   knowledge: Record<string, boolean>;
   skills: ReturnType<typeof usePlayerStore.getState>['player']['skills'];
   freeCraft: boolean;
+  locked: boolean;
   onSelect: () => void;
 }) {
-  const knownMaterials = usePlayerStore(s => s.knownMaterials);
-  const vis = getVisibility(def, knownMaterials, knowledge, skills, freeCraft);
-  const locked = vis === 'locked';
-
   usePlayerStore(s => s.player.equipment);
   const hasTool = freeCraft || def.requiredTools.every(tool => craftingSystem.hasRequiredTool({ requiresTool: tool }, inventory));
 
@@ -193,7 +195,7 @@ function BuildCard({ def, inventory, knowledge, skills, freeCraft, onSelect }: {
     >
       {/* Header */}
       <div className="flex items-center gap-2">
-        <span className="text-xl leading-none">{def.icon}</span>
+        <span className="text-xl leading-none"><ResourceIcon id={def.id} fallback={def.icon} /></span>
         <div className="flex-1 min-w-0">
           <div className="text-white font-bold text-xs leading-tight truncate">{def.name}</div>
           <div className="text-slate-500 text-[10px]">{Math.ceil(buildDuration(def.id) / 1000)}s Bauzeit</div>
@@ -223,7 +225,7 @@ function BuildCard({ def, inventory, knowledge, skills, freeCraft, onSelect }: {
         <div className="space-y-0.5">
           {matStatus.map(m => (
             <div key={m.item} className="flex justify-between text-[10px]">
-              <span className="text-slate-400 truncate">{ITEM_NAMES[m.item] ?? m.item}</span>
+              <span className="text-slate-400 truncate">{RESOURCE_NAMES[m.item] ?? ITEM_NAMES[m.item] ?? m.item}</span>
               <span className={`font-mono font-bold ml-1 ${m.have >= m.amount ? 'text-green-400' : 'text-red-400'}`}>
                 {m.have}/{m.amount}
               </span>

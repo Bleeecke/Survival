@@ -11,11 +11,14 @@ import type { CraftingMaterial } from '../types/crafting';
 import type { StoredItem } from '../types/world';
 import { exchangeInventory, normalizeCondition } from '../services/game/inventory';
 import rawMaterialToasts from '../data/json/materialToasts.json';
+import { RESOURCE_NAMES } from '../data/discoveries';
+import { useNotificationStore } from './notificationStore';
+import { useJournalStore, type DiscoveryEntry } from './journalStore';
 
 interface PlayerStore {
   player: Player;
   knownMaterials: string[];          // every resourceId ever picked up
-  learnMaterial: (id: string) => void;
+  learnMaterial: (id: string, source?: DiscoveryEntry['source']) => void;
   knowledge: Record<KnowledgeFlag, boolean>;
   learnKnowledge: (flag: KnowledgeFlag) => void;
   craftCounts: Record<string, number>;  // recipeId → times crafted
@@ -27,7 +30,7 @@ interface PlayerStore {
   setDirection: (direction: Direction) => void;
   updateStats: (partial: Partial<PlayerStats>) => void;
   addToInventory: (resourceId: string, quantity: number, condition?: ItemCondition) => boolean;
-  exchangeItems: (inputs: CraftingMaterial[], outputs: StoredItem[]) => boolean;
+  exchangeItems: (inputs: CraftingMaterial[], outputs: StoredItem[], source?: DiscoveryEntry['source']) => boolean;
   removeFromInventory: (slot: number, quantity: number) => void;
   removeResource: (resourceId: string, quantity: number) => void;
   getInventorySpace: () => number;
@@ -75,22 +78,19 @@ export const usePlayerStore = create<PlayerStore>()(
       knowledge: { ...DEFAULT_KNOWLEDGE },
       craftCounts: {},
 
-      learnMaterial: (id: string) => {
+      learnMaterial: (id, source = 'found') => {
         if (get().knownMaterials.includes(id)) return;
+        const text = (rawMaterialToasts as Record<string, string>)[id] ?? '';
+        const journal = useJournalStore.getState();
+        // Enqueue the observation before its material unlocks a follow-up idea.
+        if ((RESOURCE_NAMES[id] || text) && !journal.discoveries.some(entry => entry.resourceId === id)) {
+          const entry = { resourceId: id, text, source, discoveredAt: Date.now() };
+          journal.addDiscovery(entry);
+          useNotificationStore.getState().queueDiscovery({ kind: 'material', entry });
+        }
         set(s => ({ knownMaterials: [...s.knownMaterials, id] }));
-        // Material knowledge grants (instant)
         const flag = MATERIAL_KNOWLEDGE_GRANTS[id];
         if (flag) get().learnKnowledge(flag);
-        // Atmospheric toast on first pickup
-        const toastText = (rawMaterialToasts as Record<string, string>)[id];
-        if (toastText) {
-          import('../store/notificationStore').then(({ useNotificationStore }) => {
-            useNotificationStore.getState().addMaterialNotification(id, toastText);
-          });
-          import('../store/journalStore').then(({ useJournalStore }) => {
-            useJournalStore.getState().addDiscovery(id, toastText);
-          });
-        }
         // Journal event triggers
         const MATERIAL_EVENTS: Partial<Record<string, string>> = {
           flint: 'first_flint',
@@ -99,11 +99,7 @@ export const usePlayerStore = create<PlayerStore>()(
           iron_ore: 'first_iron_ore',
         };
         const eventId = MATERIAL_EVENTS[id];
-        if (eventId) {
-          import('../store/journalStore').then(({ useJournalStore }) => {
-            useJournalStore.getState().triggerJournalEvent(eventId);
-          });
-        }
+        if (eventId) journal.triggerJournalEvent(eventId);
       },
 
       recordCraft: (recipeId: string) => {
@@ -119,9 +115,9 @@ export const usePlayerStore = create<PlayerStore>()(
       learnKnowledge: (flag: KnowledgeFlag) => {
         if (get().knowledge[flag]) return;
         set(s => ({ knowledge: { ...s.knowledge, [flag]: true } }));
-        import('../store/notificationStore').then(({ useNotificationStore }) => {
-          useNotificationStore.getState().addNotification(KNOWLEDGE_INSIGHTS[flag], 'levelup');
-        });
+        if (!['knows_basic_fire', 'knows_sharp_edges', 'knows_binding'].includes(flag)) {
+          useNotificationStore.getState().addNotification(KNOWLEDGE_INSIGHTS[flag], 'xp');
+        }
       },
 
       initPlayer: (name: string) =>
@@ -151,11 +147,11 @@ export const usePlayerStore = create<PlayerStore>()(
           },
         })),
 
-      exchangeItems: (inputs, outputs) => {
+      exchangeItems: (inputs, outputs, source) => {
         const inventory = exchangeInventory(get().player.inventory, inputs, outputs);
         if (!inventory) return false;
         set(s => ({ player: { ...s.player, inventory } }));
-        for (const output of outputs) get().learnMaterial(output.resourceId);
+        for (const output of outputs) get().learnMaterial(output.resourceId, source);
         return true;
       },
 
@@ -329,7 +325,7 @@ export const usePlayerStore = create<PlayerStore>()(
 
       reset: () => {
         set({ player: { ...defaultPlayer, stats: { ...defaultPlayer.stats }, inventory: { items: [], maxSlots: 20 }, equipment: { ...defaultEquipment, belt: [null, null, null] }, skills: { ...DEFAULT_SKILLS } }, knownMaterials: [], knowledge: { ...DEFAULT_KNOWLEDGE }, craftCounts: {} });
-        import('./journalStore').then(({ useJournalStore }) => useJournalStore.getState().reset());
+        useJournalStore.getState().reset();
       },
     }),
     {

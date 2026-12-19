@@ -5,9 +5,8 @@ const CONTROLS = [
   { key: 'Shift + WASD',desc: 'Sprinten (2× Ausdauer)' },
   { key: 'Leertaste',   desc: 'Ressourcen sammeln (in der Nähe)' },
   { key: 'E',           desc: 'Schlafen / Interagieren' },
-  { key: 'F',           desc: 'Lagerfeuer / Kiste / Regensammler' },
-  { key: 'C',           desc: 'Crafting Buch öffnen' },
-  { key: 'Linksklick',  desc: 'Speer werfen (ausgerüstet)' },
+  { key: 'F',           desc: 'Arbeitsplatz, Lagerfeuer, Kiste oder Regensammler benutzen' },
+  { key: 'Linksklick',  desc: 'Arbeitsplatz oder Baustelle öffnen · ausgerüsteten Speer werfen' },
   { key: '1 / 2 / 3',  desc: 'Schnellzugriff Gürtelslots' },
   { key: 'Esc',         desc: 'Menü / Abbrechen' },
 ];
@@ -23,7 +22,7 @@ const GUIDE = [
   },
   {
     title: '🔥 Lagerfeuer',
-    text: 'Äste ×5 + Bruchstein ×3 craften und platzieren. Mit F interagieren zum Kochen. Starker Regen löscht das Feuer – Holz als Reserve lagern.',
+    text: 'Die Lagerfeuerstelle im Baumenü braucht 5 Äste, 3 Kieselsteine und 1 Feuerstein. Mit F öffnest du das Feuer zum Kochen oder zum Härten von Ästen.',
   },
   {
     title: '🛡️ Werkzeuge',

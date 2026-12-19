@@ -51,7 +51,7 @@ export default function PauseMenu() {
         {/* Header */}
         <div className="bg-slate-900 px-6 py-5 text-center border-b border-slate-700">
           <div className="text-3xl mb-1">⏸</div>
-          <h2 className="text-2xl font-bold text-white tracking-wide">Paused</h2>
+          <h2 className="text-2xl font-bold text-white tracking-wide">Pause</h2>
           <p className="text-slate-400 text-xs mt-1">{activeName ?? 'Aktueller Spielstand'}</p>
         </div>
 
@@ -62,7 +62,7 @@ export default function PauseMenu() {
             onClick={handleResume}
             className="w-full py-3 bg-green-700 hover:bg-green-600 active:bg-green-800 text-white font-bold rounded-xl transition-colors text-sm tracking-wide"
           >
-            ▶  Resume Game
+            ▶  Weiterspielen
           </button>
 
           <button
@@ -76,9 +76,9 @@ export default function PauseMenu() {
                 : 'bg-blue-700 hover:bg-blue-600 active:bg-blue-800 text-white'
             }`}
           >
-            {saveState === 'saving' && '💾  Saving…'}
-            {saveState === 'done'   && '✓  Saved!'}
-            {saveState === 'idle'   && '💾  Save Game'}
+            {saveState === 'saving' && '💾  Speichere …'}
+            {saveState === 'done'   && '✓  Gespeichert'}
+            {saveState === 'idle'   && '💾  Spiel speichern'}
           </button>
 
           {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
@@ -93,7 +93,7 @@ export default function PauseMenu() {
             <div className="flex items-center gap-3 px-1">
               <span className="text-slate-400 text-sm">🎵</span>
               <input
-                type="range" min={0} max={1} step={0.05}
+                aria-label="Musik und Geräusche" type="range" min={0} max={1} step={0.05}
                 value={volume}
                 onChange={e => {
                   const v = parseFloat(e.target.value);
@@ -121,7 +121,7 @@ export default function PauseMenu() {
               onClick={() => void handleMainMenu()}
               className="w-full py-2.5 bg-slate-700 hover:bg-slate-600 active:bg-slate-900 text-slate-300 hover:text-white font-semibold rounded-xl transition-colors text-sm"
             >
-              ← Main Menu
+              ← Hauptmenü
             </button>
           </div>
         </div>

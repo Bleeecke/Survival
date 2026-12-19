@@ -55,6 +55,12 @@ export function validateSnapshot(value: unknown): asserts value is SaveSnapshot 
   const game = JSON.parse(entries['survival-game-save'] as string).state;
   const player = JSON.parse(entries['survival-player-save'] as string).state.player;
   const world = JSON.parse(entries['survival-world-save'] as string).state.world;
+  const progress = JSON.parse(entries['survival-journal-save'] as string).state.discoveryProgress;
+  if (progress != null && (!Array.isArray(progress.stations) || !Array.isArray(progress.ideas) ||
+    progress.ideas.some((idea: { id?: unknown; discoveredAt?: unknown } | null) =>
+      !idea || typeof idea.id !== 'string' || (idea.discoveredAt !== null && !Number.isFinite(idea.discoveredAt))))) {
+    throw new Error('Spielstand enthält ungültige Entdeckungen.');
+  }
   if (!Number.isFinite(game.elapsedTime) || game.elapsedTime < 0 || !player?.stats || !Array.isArray(player.inventory?.items)
     || !world || !Number.isFinite(world.seed) || !Array.isArray(world.resources) || !Array.isArray(world.structures)) throw new Error('Spielstand enthält ungültige Spieldaten.');
 }

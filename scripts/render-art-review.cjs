@@ -5,6 +5,7 @@ const { ArtGraphics } = require('./art-graphics.cjs');
 const { drawTerrain, drawTerrainEdges, artHash } = require('../src/services/phaser/TerrainArt.ts');
 const { drawResourceArt } = require('../src/services/phaser/ResourceArt.ts');
 const { drawCamp, drawConstruction } = require('../src/services/phaser/CampArt.ts');
+const { drawPlayerArt, STILL_PLAYER } = require('../src/services/phaser/PlayerArt.ts');
 
 const out = path.resolve(__dirname, '../artifacts/graphics');
 fs.mkdirSync(out, { recursive: true });
@@ -30,20 +31,12 @@ drawCamp(g, 'arbeitsplatz', 8 * 32, 14 * 32 - 2, 32);
 drawCamp(g, 'campfire', 6 * 32, 14 * 32 - 2, 32);
 drawConstruction(g, 10 * 32, 15 * 32, 64, 32, 0.6, false);
 
-// Include the actual player drawing method without loading Phaser's browser runtime.
+drawPlayerArt(g, 6 * 32 + 16, 12 * 32 + 16, { direction: 'down', motion: STILL_PLAYER, time: 0 });
+fs.writeFileSync(path.join(out, 'reference-scene.svg'), g.svg(800, 544));
+
 const source = fs.readFileSync(path.resolve(__dirname, '../src/services/phaser/GameManager.ts'), 'utf8');
 const ast = ts.createSourceFile('GameManager.ts', source, ts.ScriptTarget.Latest, true);
 const cls = ast.statements.find(ts.isClassDeclaration);
-const methods = cls.members.filter(m => ['renderPlayer', 'renderPlayerLying'].includes(m.name?.getText(ast))).map(m => m.getText(ast));
-const js = ts.transpileModule(`class Preview { ${methods.join('\n')} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const preview = new Function('usePlayerStore', 'useGameStore', 'useCraftingStore', 'TS', `${js}; return new Preview();`)(
-  { getState: () => ({ player: { direction: 'down' } }) }, { getState: () => ({}) }, { getState: () => ({ job: null, message: '' }) }, 32,
-);
-const pg = new ArtGraphics();
-Object.assign(preview, { playerGraphics: pg, scene: { time: { now: 0 }, cameras: { main: { centerOn() {} } } }, playerPx: 6 * 32, playerPy: 12 * 32, walkFrame: 0, isMoving: false });
-preview.renderPlayer();
-g.parts.push(...pg.parts);
-fs.writeFileSync(path.join(out, 'reference-scene.svg'), g.svg(800, 544));
 
 const sheet = new ArtGraphics();
 sheet.fillStyle(0x263c32); sheet.fillRect(0, 0, 800, 270);

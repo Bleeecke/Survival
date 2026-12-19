@@ -1,3 +1,5 @@
+import { Howler } from 'howler';
+import { musicManager } from '../MusicManager';
 /**
  * Procedural footstep sounds via Web Audio API.
  * Each tile surface has its own synthesis recipe.
@@ -11,10 +13,10 @@ export class FootstepAudio {
 
   private getCtx(): AudioContext {
     if (!this.ctx) {
-      this.ctx = new AudioContext();
+      this.ctx = Howler.ctx;
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.35;
-      this.master.connect(this.ctx.destination);
+      this.master.gain.value = 0.8;
+      this.master.connect(musicManager.effects!);
     }
     if (this.ctx.state === 'suspended') this.ctx.resume();
     return this.ctx;
@@ -22,9 +24,9 @@ export class FootstepAudio {
 
   /** Map tile type string → surface */
   static surface(tileType: string): Surface {
-    if (tileType === 'beach') return 'sand';
+    if (tileType === 'beach' || tileType === 'sand') return 'sand';
     if (tileType === 'grass') return 'grass';
-    if (tileType === 'jungle') return 'jungle';
+    if (tileType === 'jungle' || tileType === 'dense_jungle' || tileType === 'forest') return 'jungle';
     return 'default';
   }
 
@@ -142,7 +144,7 @@ export class FootstepAudio {
   }
 
   destroy() {
-    this.ctx?.close();
+    this.master?.disconnect();
     this.ctx = null;
     this.master = null;
   }

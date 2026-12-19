@@ -8,6 +8,8 @@ import { useNotificationStore } from '../../store/notificationStore';
 import { SKILL_LABELS, DEFAULT_SKILLS } from '../../types/skills';
 import { craftTimeMultiplier } from '../../data/craftingBalance';
 import { KNIFE_CRAFT_DAMAGE } from '../../data/toolDurability';
+import { CUTTING_TOOLS, getDiscoveryRule, legacyRecipeKnown } from '../../data/discoveries';
+import { useJournalStore } from '../../store/journalStore';
 
 const ITEM_NAMES = Object.fromEntries(resources.map(r => [r.id, r.name]));
 const TOOL_REQUIREMENTS: Record<string, string> = {
@@ -30,15 +32,6 @@ export class CraftingSystem {
     return this.getItemQuantity(inventory, itemId) > 0;
   }
 
-  canCraft(recipeId: string, inventory: Inventory): boolean {
-    if (useGameStore.getState().freeCraft) return true;
-    const recipe = getRecipe(recipeId);
-    if (!recipe) return false;
-    return recipe.inputs.every(
-      input => this.getItemQuantity(inventory, input.resourceId) >= input.quantity
-    );
-  }
-
   /** Whether the player has unlocked the ability to craft this (tool requirement) */
   hasRequiredTool(recipe: Pick<Recipe, 'requiresTool'>, inventory: Inventory): boolean {
     if (useGameStore.getState().freeCraft) return true;
@@ -59,9 +52,8 @@ export class CraftingSystem {
       );
     }
     if (recipe.requiresTool === 'any_knife') {
-      const knives = ['flint_knife', 'stone_axe', 'improved_axe', 'iron_axe'];
       const eq = usePlayerStore.getState().player.equipment;
-      return knives.some(k =>
+      return CUTTING_TOOLS.some(k =>
         this.hasItem(inventory, k) ||
         eq?.leftHand?.resourceId === k ||
         eq?.rightHand?.resourceId === k
@@ -95,10 +87,10 @@ export class CraftingSystem {
   isDiscovered(recipe: Recipe, _inventory: Inventory): boolean {
     void _inventory;
     if (useGameStore.getState().freeCraft) return true;
-    const known = usePlayerStore.getState().knownMaterials;
-    if (!recipe.inputs.some(input => known.includes(input.resourceId))) return false;
-    if (!this.hasRequiredKnowledge(recipe)) return false;
-    return true;
+    const progress = useJournalStore.getState().discoveryProgress;
+    if (progress && getDiscoveryRule(recipe.id)?.kind === 'recipe') return progress.ideas.some(idea => idea.id === recipe.id);
+    const { knownMaterials, knowledge } = usePlayerStore.getState();
+    return legacyRecipeKnown(recipe, knownMaterials, knowledge);
   }
 
   hasRequiredKnowledge(recipe: Recipe): boolean {
@@ -131,6 +123,9 @@ export class CraftingSystem {
   getCraftBlockReason(recipe: Recipe): string | null {
     const inventory = usePlayerStore.getState().player.inventory;
     if (!this.hasRequiredKnowledge(recipe)) return 'Das Verfahren ist noch unbekannt.';
+    if (useJournalStore.getState().discoveryProgress && getDiscoveryRule(recipe.id)?.kind === 'recipe' && !this.isDiscovered(recipe, inventory)) {
+      return 'Das Verfahren ist noch unbekannt.';
+    }
     if (!this.hasRequiredSkill(recipe)) return `${SKILL_LABELS[recipe.requiresSkill!.skill]} Stufe ${recipe.requiresSkill!.level} benötigt.`;
     if (!this.hasRequiredTool(recipe, inventory)) return TOOL_REQUIREMENTS[recipe.requiresTool!] ?? `Benötigtes Werkzeug: ${RECIPES.find(r => r.outputs.some(o => o.resourceId === recipe.requiresTool))?.name ?? recipe.requiresTool}.`;
     const missing = this.getMissingMaterials(recipe.id, inventory);
@@ -165,7 +160,7 @@ export class CraftingSystem {
   damageToolOnCraft(recipe: Pick<Recipe, 'requiresTool'>): void {
     if (useGameStore.getState().freeCraft || !recipe.requiresTool) return;
     const inventory = usePlayerStore.getState().player.inventory;
-    const candidates = recipe.requiresTool === 'any_knife' ? ['flint_knife', 'stone_axe', 'improved_axe', 'iron_axe']
+    const candidates = recipe.requiresTool === 'any_knife' ? CUTTING_TOOLS
       : ['any_axe', 'stone_axe'].includes(recipe.requiresTool) ? ['stone_axe', 'improved_axe', 'iron_axe']
       : ['any_pickaxe', 'stone_pickaxe'].includes(recipe.requiresTool) ? ['stone_pickaxe', 'improved_pickaxe', 'iron_pickaxe'] : [recipe.requiresTool];
     const id = candidates.find(id => this.hasAvailableTool(id, inventory));

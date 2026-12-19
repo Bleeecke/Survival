@@ -21,3 +21,8 @@ body {
   background: #0f0c1a;
   color: #fff;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes reveal-hud { from { opacity: 0; } to { opacity: 1; } }
+  .hud-reveal { animation: reveal-hud 550ms ease-out; }
+}

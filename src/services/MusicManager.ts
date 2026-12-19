@@ -15,6 +15,17 @@ class MusicManager {
   private current: Track | null = null;
   private introSound: Howl | null = null;
   private _introActive = false;
+  private effectsGain?: GainNode;
+
+  get effects() {
+    if (!Howler.ctx || !Howler.masterGain) return undefined;
+    if (!this.effectsGain) {
+      this.effectsGain = Howler.ctx.createGain();
+      this.effectsGain.gain.value = this._volume;
+      this.effectsGain.connect(Howler.masterGain);
+    }
+    return this.effectsGain;
+  }
   private _volume = (() => {
     const v = localStorage.getItem('survival-music-volume');
     return v !== null ? parseFloat(v) : 0.4;
@@ -54,7 +65,7 @@ class MusicManager {
       const old = this.sounds[this.current];
       if (old) {
         old.fade(old.volume(), 0, FADE_MS);
-        old.once('fade', () => old.stop());
+        old.once('fade', () => { if (!this.current || old !== this.sounds[this.current]) old.stop(); });
       }
     }
 
@@ -68,6 +79,7 @@ class MusicManager {
 
   setVolume(v: number) {
     this._volume = Math.max(0, Math.min(1, v));
+    this.effectsGain?.gain.setTargetAtTime(this._volume, this.effectsGain.context.currentTime, 0.05);
     localStorage.setItem('survival-music-volume', String(this._volume));
     if (this.current) {
       const s = this.sounds[this.current];
@@ -96,7 +108,7 @@ class MusicManager {
       const old = this.sounds[this.current];
       if (old) {
         old.fade(old.volume(), 0, 1500);
-        old.once('fade', () => old.stop());
+        old.once('fade', () => { if (!this.current || old !== this.sounds[this.current]) old.stop(); });
       }
       this.current = null;
     }
@@ -108,21 +120,32 @@ class MusicManager {
       html5: true,
       format: ['mp3'],
     });
-    this.introSound.once('end', () => {
+    const sound = this.introSound;
+    const finish = () => {
+      if (this.introSound !== sound) return;
       this._introActive = false;
       this.introSound = null;
+      sound.unload();
       onEnd();
-    });
-    this.introSound.play();
-    this.introSound.fade(0, this._volume, 1500);
+    };
+    sound.once('end', finish);
+    sound.once('loaderror', finish);
+    sound.once('playerror', finish);
+    sound.play();
+    sound.fade(0, this._volume, 1500);
   }
 
   stopIntro() {
-    if (this.introSound) {
-      this._introActive = false;
-      this.introSound.fade(this.introSound.volume(), 0, FADE_MS);
-      this.introSound.once('fade', () => { this.introSound?.stop(); this.introSound = null; });
+    const sound = this.introSound;
+    if (!sound) return;
+    this._introActive = false;
+    this.introSound = null;
+    if (!sound.playing()) {
+      sound.unload();
+      return;
     }
+    sound.fade(sound.volume(), 0, 900);
+    sound.once('fade', () => sound.unload());
   }
 
   mute(v: boolean) { Howler.mute(v); }

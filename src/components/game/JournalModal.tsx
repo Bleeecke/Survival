@@ -1,10 +1,7 @@
 import { useState } from 'react';
 import { useJournalStore } from '../../store/journalStore';
-import rawResources from '../../data/json/resources.json';
-
-const RESOURCE_NAMES: Record<string, string> = Object.fromEntries(
-  (rawResources as { id: string; name: string }[]).map(r => [r.id, r.name])
-);
+import DiscoveryCard from './DiscoveryCard';
+import type { DiscoveryNotice } from '../../store/notificationStore';
 
 type Tab = 'insights' | 'discoveries';
 
@@ -13,12 +10,18 @@ export default function JournalModal() {
   const pending     = useJournalStore(s => s.pending);
   const accepted    = useJournalStore(s => s.accepted);
   const discoveries = useJournalStore(s => s.discoveries);
+  const ideas       = useJournalStore(s => s.discoveryProgress?.ideas);
   const close       = useJournalStore(s => s.closeJournal);
   const accept      = useJournalStore(s => s.acceptEntry);
 
   const [tab, setTab] = useState<Tab>('insights');
 
   if (!isOpen) return null;
+
+  const entries = [
+    ...discoveries.map(entry => ({ key: `material:${entry.resourceId}`, date: entry.discoveredAt, notice: { kind: 'material', entry } as DiscoveryNotice })),
+    ...(ideas ?? []).map(idea => ({ key: `idea:${idea.id}`, date: idea.discoveredAt ?? 0, notice: { kind: 'idea', id: idea.id } as DiscoveryNotice })),
+  ].sort((a, b) => b.date - a.date || Number(b.notice.kind === 'idea') - Number(a.notice.kind === 'idea'));
 
   return (
     <div
@@ -27,7 +30,7 @@ export default function JournalModal() {
       onClick={close}
     >
       <div
-        className="bg-slate-900 border border-amber-800/60 rounded-2xl shadow-2xl w-[480px] max-h-[80vh] flex flex-col"
+        className="bg-slate-900 border border-amber-800/60 rounded-2xl shadow-2xl w-[min(34rem,calc(100%-1rem))] max-h-[80vh] flex flex-col"
         onClick={e => e.stopPropagation()}
       >
         {/* Header */}
@@ -45,13 +48,13 @@ export default function JournalModal() {
               </TabButton>
               <TabButton active={tab === 'discoveries'} onClick={() => setTab('discoveries')}>
                 Entdeckungen
-                {discoveries.length > 0 && (
-                  <span className="ml-1.5 text-slate-500 text-[9px]">{discoveries.length}</span>
+                {entries.length > 0 && (
+                  <span className="ml-1.5 text-slate-400 text-[10px]">{entries.length}</span>
                 )}
               </TabButton>
             </div>
           </div>
-          <button onClick={close} className="text-slate-400 hover:text-white text-lg">✕</button>
+          <button onClick={close} aria-label="Journal schließen" className="text-slate-400 hover:text-white text-lg">✕</button>
         </div>
 
         <div className="overflow-y-auto flex-1 p-4 space-y-4">
@@ -119,29 +122,11 @@ export default function JournalModal() {
             </>
           ) : (
             <>
-              {discoveries.length === 0 ? (
-                <EmptyState icon="🌿" main="Noch nichts entdeckt." sub="Hebe zum ersten Mal ein Material auf, um es hier zu vermerken." />
+              {entries.length === 0 ? (
+                <EmptyState icon="🌿" main="Noch nichts entdeckt." sub="Hier findest du deine ersten Rohstofffunde, Bauideen und Rezepte wieder." />
               ) : (
                 <div className="space-y-2">
-                  <div className="text-slate-500 text-xs font-bold uppercase tracking-wider pb-1">
-                    {discoveries.length} Material{discoveries.length !== 1 ? 'ien' : ''} entdeckt
-                  </div>
-                  {discoveries.map(d => (
-                    <div
-                      key={d.resourceId}
-                      className="bg-slate-800/60 border border-slate-700/40 rounded-lg px-3 py-2.5 flex items-start gap-3"
-                    >
-                      <span className="text-amber-500 text-sm mt-0.5">🌿</span>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-slate-200 text-xs font-semibold">
-                          {RESOURCE_NAMES[d.resourceId] ?? d.resourceId}
-                        </div>
-                        <div className="text-slate-500 text-[10px] leading-relaxed mt-0.5 italic">
-                          „{d.text}"
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                  {entries.map(entry => <DiscoveryCard key={entry.key} notice={entry.notice} archived />)}
                 </div>
               )}
             </>

@@ -1,6 +1,6 @@
 import { createNewGame, saveCurrent } from '../../services/saves/saveManager';
 import { useCraftingStore } from '../../store/craftingStore';
-import { useJournalStore } from '../../store/journalStore';
+import { useNotificationStore } from '../../store/notificationStore';
 import SaveSlotsModal from './SaveSlotsModal';
 import { useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
@@ -51,16 +51,17 @@ export default function MainMenu() {
       await createNewGame(saveName, () => {
         resetGame();
         useCraftingStore.setState({ job: null, failures: {}, message: '' });
-        useJournalStore.getState().reset();
         resetPlayer();
         resetWorld();
         resetTutorial();
+        useTutorialStore.getState().dismissIntro();
         initPlayer('Player');
         initializeWorld(world);
         usePlayerStore.getState().movePlayer(world.spawnX, world.spawnY);
         const skipIntro = useGameStore.getState().devMode;
         useGameStore.getState().setIsNewGame(!skipIntro);
       });
+      useNotificationStore.setState({ discoveryNotices: [] });
       setPhase('playing');
     } catch (error) {
       setGenerationError(error instanceof Error ? error.message : 'Spielstand konnte nicht erstellt werden.');
