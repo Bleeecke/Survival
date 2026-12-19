@@ -15,7 +15,7 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     icon: '💧',
     title: 'Pfütze finden & trinken',
     description: 'Du brauchst dringend Wasser. Suche eine Pfütze in der Nähe und trinke daraus.',
-    hint: 'Pfützen liegen nahe dem Startpunkt auf Wiesen. Geh ran und drücke LEERTASTE — Wasser wird sofort getrunken.',
+    hint: 'Gehe mit WASD oder den Pfeiltasten zur Wiese. Drücke an einer Pfütze die Leertaste, um zu trinken.',
   },
   {
     id: 2,
@@ -35,15 +35,15 @@ export const TUTORIAL_STEPS: TutorialStep[] = [
     id: 4,
     icon: '🔪',
     title: 'Feuersteinmesser herstellen',
-    description: 'Ein Messer entsteht in 3 Schritten: Klingen absplittern → Ast härten → Messer binden.',
-    hint: '① Crafting (C) → Feuerstein absplittern (Feuerstein + Kiesel) → scharfer Stein.\n② Lagerfeuer bauen, dann Ast im Feuer härten.\n③ Feuersteinmesser binden (scharfer Stein + gehärteter Ast + Pflanzenfaser).',
+    description: 'Am Arbeitsplatz kannst du einen Feuerstein bearbeiten und daraus ein Messer binden.',
+    hint: 'Sammle 4 Kieselsteine und 4 Palmblätter für den Arbeitsplatz im Baumenü. Öffne ihn aus der Nähe mit F oder per Klick. Für das Messer brauchst du einen scharfen Abschlag, einen Ast und 3 Fasern. Fasern findest du draußen oder gewinnst sie aus Palmblättern.',
   },
   {
     id: 5,
     icon: '🔥',
     title: 'Lagerfeuer bauen',
     description: 'Ein Lagerfeuer hält dich warm und schützt in der Nacht.',
-    hint: 'Crafting-Menü (C) → Lagerfeuer (5× Äste + 3× Kieselsteine). Kieselsteine findest du am Strand.',
+    hint: 'Unter Feuer im Baumenü findest du die Lagerfeuerstelle, sobald du Äste, Kiesel und Feuerstein kennst. Zum Bauen brauchst du 5 Äste, 3 Kieselsteine und 1 Feuerstein.',
   },
   {
     id: 6,

@@ -9,6 +9,7 @@ import { useGameStore } from '../../store/gameStore';
 import { useJournalStore } from '../../store/journalStore';
 import { craftingSystem } from './CraftingSystem';
 import { canPlaceBuilding } from './BuildingSystem';
+import { isBuildDiscovered } from '../../data/discoveries';
 
 const world = () => useWorldStore.getState().world!;
 const save = (w: WorldState) => useWorldStore.setState({ world: w });
@@ -18,8 +19,7 @@ export function updateSite(site: ConstructionSite) {
 }
 export function knownBuild(id: string) {
   const def = getBuildDefinition(id), p = usePlayerStore.getState();
-  return !!def && (useGameStore.getState().freeCraft || (def.requiredKnowledge.every(k => p.knowledge[k]) &&
-    (!def.visibleWhenSeen.length || def.visibleWhenSeen.some(m => p.knownMaterials.includes(m)))));
+  return !!def && (useGameStore.getState().freeCraft || isBuildDiscovered(def, p.knownMaterials, p.knowledge, useJournalStore.getState().discoveryProgress));
 }
 export function expansionTarget(type: string): string | null {
   let target: string | null = null;
@@ -32,13 +32,29 @@ export function expansionTarget(type: string): string | null {
   }
   return target;
 }
-export function adjacent(x: number, y: number, width = 1) {
+function atTransportTarget(x: number, y: number, width: number) {
   const p = usePlayerStore.getState().player, tiles = world()?.tileMap;
   const nearestX = Math.max(x, Math.min(x + width - 1, p.x));
   return Math.abs(p.x - nearestX) + Math.abs(p.y - y) === 1 && !!tiles?.[p.y]?.[p.x]?.walkable &&
     tiles[p.y][p.x].elevation === tiles[y]?.[nearestX]?.elevation &&
     !world().structures.some(s => s.y === p.y && p.x >= s.x && p.x < s.x + (s.width ?? 1));
 }
+
+const BUILD_REACH = 2;
+
+export function withinBuildReach(x: number, y: number, width = 1) {
+  const { x: px, y: py } = usePlayerStore.getState().player;
+  const nearestX = Math.max(x, Math.min(x + width - 1, px));
+  if (Math.max(Math.abs(px - nearestX), Math.abs(py - y)) > BUILD_REACH) return false;
+  const tiles = world()?.tileMap;
+  const from = tiles?.[py]?.[px];
+  const target = tiles?.[y]?.[nearestX];
+  if (!from?.walkable || !target?.walkable) return false;
+  const elevationDiff = Math.abs((from.elevation ?? 1) - (target.elevation ?? 1));
+  return elevationDiff === 0 || (elevationDiff === 1 && !!(from.isRamp || target.isRamp));
+}
+
+export const SITE_OUT_OF_REACH = 'Geh näher an die Baustelle.';
 export function planConstruction(target: string, x: number, y: number, sourceId?: string, move = false): string | null {
   const w = world(), def = getBuildDefinition(target), source = w?.structures.find(s => s.id === sourceId);
   if (!w || !def || !knownBuild(target)) return 'Bauplan noch nicht bekannt.';
@@ -63,7 +79,7 @@ export function planConstruction(target: string, x: number, y: number, sourceId?
 export function supplySite(id: string): string | null {
   const site = findSite(id), w = world(), store = usePlayerStore.getState();
   if (!site) return 'Baustelle fehlt.';
-  if (!adjacent(site.x, site.y, site.width)) return 'Stelle dich direkt neben die Baustelle.';
+  if (!withinBuildReach(site.x, site.y, site.width)) return SITE_OUT_OF_REACH;
   if (site.supplied) return null;
   const near = (v: { x: number; y: number }) => Math.abs(v.x - site.x) <= 3 && Math.abs(v.y - site.y) <= 3;
   const drops = w.droppedItems.map(d => ({ ...d }));
@@ -83,8 +99,8 @@ export function supplySite(id: string): string | null {
     delivered[m.item] = (delivered[m.item] ?? 0) + needed - remaining;
     transferred += needed - remaining;
   }
-  if (!transferred) return 'Kein noch benötigtes Material im Inventar oder in den nahen Vorräten.';
-  if (!store.exchangeItems(inputs, [])) return 'Materialübernahme nicht möglich.';
+  if (!transferred) return 'Kein passendes Material verfügbar.';
+  if (!store.exchangeItems(inputs, [])) return 'Zuweisen fehlgeschlagen.';
   save({ ...world(), droppedItems: drops.filter(d => d.quantity > 0), structures: structures.map(s => ({ ...s, storage: s.storage?.filter(i => i.quantity > 0) })),
     constructionSites: w.constructionSites!.map(s => s.id === id ? { ...s, delivered, supplied: s.materials.every(m => delivered[m.item] >= m.amount) } : s) });
   return null;
@@ -98,11 +114,11 @@ export function siteWorkReason(site: ConstructionSite): string | null {
     return Math.abs(player.x - site.cargoX!) + Math.abs(player.y - site.cargoY!) <= 1 ? null : 'Gehe zum abgelegten Transportgut.';
   }
   const position = site.phase === 'pack' ? source! : site;
-  if (!adjacent(position.x, position.y, site.phase === 'pack' ? source!.width ?? 1 : site.width)) return 'Stelle dich direkt neben den Bau (gleiche Höhe, keine diagonale Arbeit).';
+  if (!withinBuildReach(position.x, position.y, position.width)) return SITE_OUT_OF_REACH;
   if (site.phase === 'pack' && ((source!.fuel ?? 0) > 0 || source!.storage?.length)) return 'Feuer löschen und Inhalt leeren.';
   if (site.phase === 'pack' && (source!.coolingUntil ?? 0) > useGameStore.getState().elapsedTime) return 'Feuerstelle kühlt noch ab.';
   if (!canPlaceBuilding(site.target, site.x, site.y, site.sourceId, site.id, site.width)) return 'Zielfläche ist blockiert.';
-  if (!site.supplied) return 'Zuerst Material übernehmen.';
+  if (!site.supplied) return 'Weise zuerst das fehlende Material zu.';
   if (p.player.stats.stamina < 5) return 'Zu erschöpft zum Bauen.';
   const def = getBuildDefinition(site.target)!;
   if (!useGameStore.getState().freeCraft) {
@@ -118,7 +134,7 @@ export function tickSite(id: string, delta: number): { finished?: boolean; pause
   if (!site) return { finished: true };
   if (site.phase === 'carry') {
     updateSite({ ...site, cargoX: p.player.x, cargoY: p.player.y });
-    if (adjacent(site.x, site.y, site.width)) {
+    if (atTransportTarget(site.x, site.y, site.width)) {
       updateSite({ ...findSite(id)!, phase: 'build', completed: 0, work: 5000 });
       return { pause: 'Transport angekommen. Jetzt Aufbauen wählen.' };
     }
@@ -129,7 +145,10 @@ export function tickSite(id: string, delta: number): { finished?: boolean; pause
   const def = getBuildDefinition(site.target)!, skill = def.grantsSkill?.skill === 'survival' ? 'survival' : 'building';
   const completed = Math.min(site.work, site.completed + delta / craftTimeMultiplier(p.player.skills[skill].level));
   const target = site.phase === 'pack' ? world().structures.find(s => s.id === site.sourceId)! : site;
-  p.setDirection(p.player.y < target.y ? 'down' : p.player.y > target.y ? 'up' : p.player.x < target.x ? 'right' : 'left');
+  const dx = Math.max(target.x, Math.min(target.x + (target.width ?? 1) - 1, p.player.x)) - p.player.x;
+  const dy = target.y - p.player.y;
+  const facing = Math.abs(dy) >= Math.abs(dx) ? dy > 0 ? 'down' : 'up' : dx > 0 ? 'right' : 'left';
+  if ((dx || dy) && facing !== p.player.direction) p.setDirection(facing);
   const workedMs = (completed - site.completed) * craftTimeMultiplier(p.player.skills[skill].level);
   p.updateStats({ stamina: Math.max(0, p.player.stats.stamina - workedMs / 1000 * 0.8) });
   if (completed < site.work) { updateSite({ ...site, completed }); return {}; }

@@ -20,32 +20,6 @@ export function buildMaterialQuantity(resourceId: string, x = usePlayerStore.get
     + (world?.structures ?? []).filter(nearby).flatMap(s => s.storage ?? []).filter(i => i.resourceId === resourceId).reduce((n, i) => n + i.quantity, 0);
 }
 
-export function consumeBuildMaterials(id: string, x: number, y: number): boolean {
-  const def = getBuildDefinition(id)!;
-  if (useGameStore.getState().freeCraft) return true;
-  if (def.requiredMaterials.some(m => buildMaterialQuantity(m.item, x, y) < m.amount)) return false;
-  const world = useWorldStore.getState().world!;
-  const drops = world.droppedItems.map(d => ({ ...d }));
-  const structures = world.structures.map(s => ({ ...s, storage: s.storage?.map(i => ({ ...i })) }));
-  const nearby = (p: { x: number; y: number }) => Math.abs(p.x - x) <= 3 && Math.abs(p.y - y) <= 3;
-  const inputs = [];
-  for (const material of def.requiredMaterials) {
-    const held = Math.min(material.amount, craftingSystem.getItemQuantity(usePlayerStore.getState().player.inventory, material.item));
-    inputs.push({ resourceId: material.item, quantity: held });
-    let remaining = material.amount - held;
-    const sources = [...drops.filter(nearby), ...structures.filter(nearby).flatMap(s => s.storage ?? [])];
-    for (const item of sources) {
-      if (item.resourceId !== material.item) continue;
-      const taken = Math.min(remaining, item.quantity);
-      item.quantity -= taken;
-      remaining -= taken;
-    }
-  }
-  if (!usePlayerStore.getState().exchangeItems(inputs, [])) return false;
-  useWorldStore.setState({ world: { ...world, droppedItems: drops.filter(d => d.quantity > 0), structures: structures.map(s => ({ ...s, storage: s.storage?.filter(i => i.quantity > 0) })) } });
-  return true;
-}
-
 export function buildBlockReason(id: string, x?: number, y?: number): string | null {
   const def = getBuildDefinition(id);
   if (!def) return 'Unbekannter Bauplan.';

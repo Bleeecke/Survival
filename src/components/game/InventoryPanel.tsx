@@ -357,7 +357,7 @@ export default function InventoryPanel() {
       </div>
 
       {inventory.items.length === 0 ? (
-        <p className="text-slate-500 text-sm text-center py-6">Empty – press Space to gather</p>
+        <p className="text-slate-500 text-sm text-center py-6">Mit der Leertaste sammelst du Gegenstände in deiner Nähe.</p>
       ) : (
         <div className="space-y-1.5">
           {inventory.items.map(item => {
@@ -453,7 +453,7 @@ export default function InventoryPanel() {
       )}
 
       <div className="mt-3 text-xs text-slate-600">
-        {inventory.items.length}/{inventory.maxSlots} slots used
+        {inventory.items.length}/{inventory.maxSlots} Plätze belegt
       </div>
     </div>
   );

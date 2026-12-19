@@ -14,12 +14,15 @@ const { usePlayerStore: player } = require('../src/store/playerStore.ts');
 const { useGameStore: game } = require('../src/store/gameStore.ts');
 const { useWorldStore: world } = require('../src/store/worldStore.ts');
 const { useCraftingStore: craft } = require('../src/store/craftingStore.ts');
+const { useJournalStore: journal } = require('../src/store/journalStore.ts');
+const { useNotificationStore: notifications } = require('../src/store/notificationStore.ts');
 const { craftingSystem } = require('../src/services/game/CraftingSystem.ts');
 const { getRecipe } = require('../src/data/recipes.ts');
 const { DEFAULT_SKILLS } = require('../src/types/skills.ts');
 const { rollCraftQuality } = require('../src/data/craftingBalance.ts');
 const construction = require('../src/services/game/ConstructionSystem.ts');
 const { itemCondition } = require('../src/services/game/inventory.ts');
+const { watchDiscoveries } = require('../src/services/game/discoveryProgress.ts');
 
 beforeEach(() => {
   player.getState().reset();
@@ -27,6 +30,8 @@ beforeEach(() => {
   player.setState(s => ({ player: { ...s.player, x: 5, y: 5, stats: { ...s.player.stats, fatigue: 0 }, skills: structuredClone(DEFAULT_SKILLS) } }));
   game.setState({ phase: 'playing', isPaused: false, isAwakening: false, showSleepMenu: false, freeCraft: false });
   craft.setState({ job: null, message: '', failures: {} });
+  journal.setState({ discoveryProgress: null });
+  notifications.setState({ discoveryNotices: [] });
   document.hidden = false;
   world.getState().initializeWorld({ seed: 1, width: 20, height: 20, tileMap: Array.from({ length: 20 }, (_, y) => Array.from({ length: 20 }, (_, x) => ({ x, y, walkable: true, type: 'grass' }))), resources: [], structures: [], droppedItems: [] });
 });
@@ -113,19 +118,22 @@ test('abandoning a partial delivery returns only the actual deposited amounts on
   assert.equal(world.getState().world.droppedItems.reduce((n,d)=>n+d.quantity,0),2);
 });
 
-test('work rejects diagonal and wrong-height positions, pauses on hidden tab and prevents concurrent crafting', () => {
+test('work accepts nearby diagonal positions, respects cliffs and pauses on a hidden tab', () => {
   game.setState({ freeCraft: true });
   craft.getState().startBuild('sleeping_spot', 5, 5);
   const id=world.getState().world.constructionSites[0].id;
-  player.getState().movePlayer(4,4); assert.equal(craft.getState().resumeBuild(id),false);
+  player.getState().movePlayer(2, 5); assert.equal(craft.getState().resumeBuild(id), false);
   player.getState().movePlayer(5,4);
   world.getState().world.tileMap[4][5].elevation=2;
   assert.equal(craft.getState().resumeBuild(id),false);
   world.getState().world.tileMap[4][5].elevation=undefined;
+  player.getState().movePlayer(3, 3);
   assert.equal(craft.getState().resumeBuild(id),true);
   assert.equal(craft.getState().start('knap_flint'),false);
   document.hidden=true; craft.getState().update(1000); assert.equal(construction.findSite(id).completed,0);
-  document.hidden=false; craft.getState().update(1000);
+  document.hidden=false;
+  player.getState().movePlayer(4, 6);
+  craft.getState().update(1000);
   const done=construction.findSite(id).completed; assert.ok(done>0);
   craft.getState().cancel(); craft.getState().update(10000);
   assert.equal(construction.findSite(id).completed,done);
@@ -226,6 +234,96 @@ function complete(roll = 0.8) {
   Math.random = () => roll;
   try { craft.getState().update(craft.getState().job.duration); } finally { Math.random = original; }
 }
+
+test('starter build plans follow all discoveries once in either collection order', () => {
+  for (const order of [['palm_leaf', 'sticks', 'vine'], ['vine', 'sticks', 'palm_leaf']]) {
+    player.getState().reset();
+    journal.getState().reset();
+    notifications.setState({ discoveryNotices: [] });
+    const stop = watchDiscoveries();
+    try {
+      add('pebbles');
+      assert.equal(construction.knownBuild('arbeitsplatz'), false);
+      assert.equal(construction.knownBuild('campfire'), false);
+      add(order[0]); add(order[1]);
+      assert.equal(construction.knownBuild('palm_shelter'), false);
+      add(order[2]); add(order[2]);
+      assert.equal(construction.knownBuild('arbeitsplatz'), true);
+      assert.equal(construction.knownBuild('palm_shelter'), true);
+      assert.equal(construction.knownBuild('campfire'), false);
+      add('flint');
+      assert.equal(construction.knownBuild('campfire'), true);
+      const notices = notifications.getState().discoveryNotices;
+      assert.equal(notices.filter(n => n.kind === 'material' && n.entry.resourceId === order[2]).length, 1);
+      assert.equal(notices.filter(n => n.kind === 'idea' && n.id === 'palm_shelter').length, 1);
+      assert.ok(notices.findIndex(n => n.kind === 'material' && n.entry.resourceId === order[2]) < notices.findIndex(n => n.kind === 'idea' && n.id === 'palm_shelter'));
+      player.getState().removeResource('palm_leaf', count('palm_leaf'));
+      assert.equal(construction.knownBuild('palm_shelter'), true);
+    } finally { stop(); }
+  }
+});
+
+test('finishing a workplace and crafting the first ingredients discovers follow-up recipes', () => {
+  journal.getState().reset();
+  const stop = watchDiscoveries();
+  const known = id => craftingSystem.isDiscovered(getRecipe(id), player.getState().player.inventory);
+  try {
+    add('pebbles', 5); add('palm_leaf', 13); add('sticks', 5); add('flint', 2); add('vine');
+    assert.equal(known('palm_leaf_to_fiber'), false);
+    assert.equal(known('harden_stick'), false);
+    assert.equal(craft.getState().start('palm_leaf_to_fiber'), false);
+    assert.equal(craft.getState().startBuild('arbeitsplatz', 6, 5), true);
+    const id = world.getState().world.constructionSites[0].id;
+    assert.equal(construction.supplySite(id), null);
+    assert.equal(craft.getState().resumeBuild(id), true);
+    complete();
+    assert.equal(known('palm_leaf_to_fiber'), true);
+    assert.equal(known('knap_flint'), true);
+    assert.equal(known('flint_knife'), false);
+    for (let i = 0; i < 3; i++) {
+      assert.equal(craft.getState().start('palm_leaf_to_fiber'), true);
+      complete();
+    }
+    assert.equal(journal.getState().discoveries.find(d => d.resourceId === 'fiber').source, 'crafted');
+    assert.equal(known('flint_knife'), false);
+    assert.equal(known('rope_fiber'), false);
+    assert.equal(craft.getState().start('knap_flint'), true);
+    complete(0.99);
+    assert.equal(known('flint_knife'), true);
+    assert.equal(craft.getState().start('flint_knife'), true);
+    complete(0.99);
+    assert.equal(known('rope_fiber'), true);
+    assert.equal(known('stone_axe'), false);
+    world.getState().placeStructure('campfire', 8, 8);
+    assert.equal(known('harden_stick'), false);
+    player.getState().learnKnowledge('knows_fire');
+    assert.equal(known('harden_stick'), true);
+    const fire = world.getState().world.structures.find(s => s.type === 'campfire');
+    world.getState().updateStructure(fire.id, { fuel: 0 });
+    assert.equal(known('harden_stick'), true);
+    assert.match(craftingSystem.getCraftBlockReason(getRecipe('harden_stick')), /brennenden Feuerstelle/);
+  } finally { stop(); }
+});
+
+test('legacy saves keep visible plans, and free crafting does not grant discovery credit', () => {
+  add('palm_leaf'); add('flint');
+  assert.equal(construction.knownBuild('palm_shelter'), true);
+  notifications.setState({ discoveryNotices: [] });
+  const stop = watchDiscoveries();
+  try {
+    const ideas = journal.getState().discoveryProgress.ideas;
+    assert.ok(ideas.some(idea => idea.id === 'palm_shelter' && idea.discoveredAt === null));
+    assert.ok(ideas.some(idea => idea.id === 'palm_leaf_to_fiber' && idea.discoveredAt === null));
+    assert.equal(notifications.getState().discoveryNotices.length, 0);
+    assert.equal(construction.knownBuild('campfire'), false);
+    game.setState({ freeCraft: true });
+    assert.equal(construction.knownBuild('campfire'), true);
+    assert.equal(craftingSystem.isDiscovered(getRecipe('stone_axe'), player.getState().player.inventory), true);
+    assert.equal(journal.getState().discoveryProgress.ideas, ideas);
+    game.setState({ freeCraft: false });
+    assert.equal(construction.knownBuild('campfire'), false);
+  } finally { stop(); }
+});
 
 test('one shared job; cancellation consumes no materials and awards no XP', () => {
   add('flint'); add('pebbles');
@@ -333,13 +431,16 @@ test('lost ingredients cancel safely; completion cannot repeat', () => {
   craft.getState().update(10000); assert.equal(count('sharp_flint'), 1);
 });
 
-test('building is a persistent plan and only explicit adjacent work advances it', () => {
+test('delivery and work use the full footprint and leaving its range preserves progress', () => {
   add('sticks', 8); add('palm_leaf', 10); add('vine', 3);
   assert.equal(craft.getState().startBuild('palm_shelter', 5, 5), true);
   const id = world.getState().world.constructionSites[0].id;
   craft.getState().update(1000);
   assert.equal(world.getState().world.constructionSites[0].completed, 0);
-  player.getState().movePlayer(5, 4);
+  player.getState().movePlayer(9, 4);
+  assert.equal(construction.supplySite(id), construction.SITE_OUT_OF_REACH);
+  assert.equal(count('palm_leaf'), 10);
+  player.getState().movePlayer(8, 3);
   assert.equal(construction.supplySite(id), null);
   assert.equal(craft.getState().resumeBuild(id), true);
   craft.getState().update(1000);

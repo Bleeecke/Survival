@@ -58,12 +58,12 @@ export default function ClockWidget({ elapsedMs, day }: { elapsedMs: number; day
 
   const [skyTop, skyMid, skyBot] = getSkyGradient(fh);
 
-  let phase = 'Day';
+  let phase = 'Tag';
   let phaseClass = 'text-yellow-200';
-  if (fh < 5 || fh >= 22)       { phase = 'Night'; phaseClass = 'text-blue-300'; }
-  else if (fh < 8)              { phase = 'Dawn';  phaseClass = 'text-orange-300'; }
-  else if (fh < 17)             { phase = 'Day';   phaseClass = 'text-yellow-200'; }
-  else if (fh < 22)             { phase = 'Dusk';  phaseClass = 'text-orange-400'; }
+  if (fh < 5 || fh >= 22)       { phase = 'Nacht'; phaseClass = 'text-blue-300'; }
+  else if (fh < 8)              { phase = 'Morgengrauen';  phaseClass = 'text-orange-300'; }
+  else if (fh < 17)             { phase = 'Tag';   phaseClass = 'text-yellow-200'; }
+  else if (fh < 22)             { phase = 'Abenddämmerung';  phaseClass = 'text-orange-400'; }
 
   const SUN_RAYS = [0, 45, 90, 135];
 
@@ -200,7 +200,7 @@ export default function ClockWidget({ elapsedMs, day }: { elapsedMs: number; day
       </svg>
 
       <div className="flex justify-between items-center mt-1 px-0.5">
-        <span className="text-slate-500 text-xs">Day {day}</span>
+        <span className="text-slate-500 text-xs">Tag {day}</span>
         <span className={`text-xs font-semibold ${phaseClass}`}>{phase}</span>
       </div>
     </div>

@@ -1,3 +1,7 @@
+import { Howler, Howl } from 'howler';
+import { musicManager } from '../MusicManager';
+import { Surf } from './Surf';
+import { awakeningFrame, INTRO_MS, useIntroClock } from '../game/awakening';
 import { randomRainDuration, nextRainTime } from '../../utils/rain';
 import { buildTrails, drawTrails, type TrailSegment } from './TrailArt';
 import { findSite, expansionTarget, planConstruction } from '../game/ConstructionSystem';
@@ -7,6 +11,7 @@ import { drawCamp, drawConstruction } from './CampArt';
 import { SpriteFactory } from './SpriteFactory';
 import { drawResourceArt } from './ResourceArt';
 import { drawTreeArt } from './TreeArt';
+import { advancePlayerMotion, drawPlayerArt, STILL_PLAYER } from './PlayerArt';
 import { drawTerrain, drawTerrainEdges, artHash } from './TerrainArt';
 import { canPlaceBuilding } from '../game/BuildingSystem';
 import { useCraftingStore } from '../../store/craftingStore';
@@ -33,6 +38,7 @@ const TS = WORLD_CONFIG.tileSize; // 32px
 const SIGHT_DAY = 12;
 const SIGHT_NIGHT = 2;
 const CAMPFIRE_SIGHT = 5; // extra tiles lit around a campfire at night
+const GATHER_POSE_MS = 440;
 
 export class GameManager {
   private game: Phaser.Game | null = null;
@@ -60,9 +66,6 @@ export class GameManager {
   private warmthGraphics: Phaser.GameObjects.Graphics | null = null;
   private shipwreckGraphics: Phaser.GameObjects.Graphics | null = null;
   private microsleepOverlay: Phaser.GameObjects.Rectangle | null = null;
-  private awakeningOverlay: Phaser.GameObjects.Rectangle | null = null;
-  private awakeningTimer = 0;
-  private readonly AWAKENING_DURATION = 16000; // 16s total
   private awakeningPose = 0; // 0=lying, 1=standing
   private placementGraphics: Phaser.GameObjects.Graphics | null = null;
   private constructionGraphics: Phaser.GameObjects.Graphics | null = null;
@@ -82,7 +85,7 @@ export class GameManager {
   private lightningBoltGraphics: Phaser.GameObjects.Graphics | null = null;
   private lightningBoltTimer = 0;
   private rainDrops: { x: number; y: number; speed: number; len: number }[] = [];
-  private rainAudioNode: AudioNode | null = null;
+  private rainAudioNode: AudioBufferSourceNode | null = null;
   private rainGainNode: GainNode | null = null;
 
   // Turtles
@@ -205,7 +208,9 @@ export class GameManager {
   private keys: any = null;
   private playerPx = 0;
   private playerPy = 0;
-  private walkFrame = 0;
+  private playerMotion = STILL_PLAYER;
+  private distanceMoved = 0;
+  private isSprinting = false;
   private gatherPoseUntil = 0;
   private isMoving = false;
   private lastSaveTime = 0;
@@ -213,6 +218,9 @@ export class GameManager {
   private skipFrames = 0;
 
   // Footstep audio
+  private surf = new Surf();
+  private surfGraphics?: Phaser.GameObjects.Graphics;
+  private gullCalls: Howl[] = [];
   private footstepAudio = new FootstepAudio();
   private footstepAccum = 0;          // accumulated distance since last step
   private readonly STEP_DISTANCE = 22; // px between footstep sounds
@@ -233,16 +241,27 @@ export class GameManager {
   // Ticks spent in rain without shelter (for cold infection)
   private coldExposureTicks = 0;
 
+  private resizeObserver: ResizeObserver;
+
   constructor(container: HTMLElement) {
     this.initPhaser(container);
+    // Phaser RESIZE reads the cinematic CSS zoom as a change in canvas size.
+    this.resizeObserver = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (!this.scene || !width || !height) return;
+      this.game?.scale.resize(width, height);
+      this.dayNightRect?.setSize(width, height);
+      this.lastTileViewTx = -1;
+    });
+    this.resizeObserver.observe(container);
   }
 
   private initPhaser(container: HTMLElement) {
     this.game = new Phaser.Game({
       type: Phaser.AUTO,
       parent: container,
-      width: Math.floor(window.innerWidth * 0.75),
-      height: window.innerHeight,
+      width: container.clientWidth,
+      height: container.clientHeight,
       backgroundColor: '#0a0a14',
       // Phaser's focus cooldown otherwise advances only 16.7 ms per frame at low FPS.
       // onUpdate already caps long frame gaps to prevent catch-up jumps.
@@ -279,6 +298,7 @@ export class GameManager {
 
     this.tileGraphics = this.scene.add.graphics().setDepth(0);
     this.renderTiles(world);
+    this.surfGraphics = this.scene.add.graphics().setDepth(0.5);
 
     // Build collision cache + grass tuft lookup before creating objects
     this.rebuildSolidBlockers(world.resources);
@@ -324,25 +344,15 @@ export class GameManager {
     this.placementGraphics = this.scene.add.graphics().setDepth(600_500);
     this.constructionGraphics = this.scene.add.graphics();
 
-    // Awakening overlay — above everything, starts fully black (only for new games)
-    const isNewGame = useGameStore.getState().isNewGame;
-    this.awakeningOverlay = this.scene.add.rectangle(
-      0, 0, this.game!.scale.width * 3, this.game!.scale.height * 3, 0x000000
-    ).setScrollFactor(0).setDepth(800_000).setOrigin(0, 0).setAlpha(isNewGame ? 1 : 0);
-    if (isNewGame) {
-      this.awakeningPose = 0;
-      useGameStore.getState().setAwakening(true);
-      useGameStore.getState().setIsNewGame(false);
-    } else {
-      this.awakeningPose = 1; // already standing when loading a save
-      useGameStore.getState().setAwakening(false);
-      useGameStore.getState().setAwakeningBlur(0);
-    }
+    const game = useGameStore.getState();
+    this.awakeningPose = game.isNewGame ? 0 : 1;
+    game.setAwakening(game.isNewGame);
+    game.setIsNewGame(false);
 
     // Canopy shadow layer (world-space, just above tiles, below objects)
     this.canopyShadowGraphics = this.scene.add.graphics().setDepth(1);
 
-    // Rain graphics (screen-space, above fog but below awakening overlay)
+    // Rain graphics (screen-space, above fog)
     this.rainOverlay = this.scene.add.rectangle(
       0, 0, this.game!.scale.width, this.game!.scale.height, 0x1a3a6e
     ).setScrollFactor(0).setDepth(550_000).setOrigin(0, 0).setAlpha(0);
@@ -407,7 +417,7 @@ export class GameManager {
     this.spawnButterflies(world);
     this.spawnRats(world);
 
-    // Reveal starting area — skip during awakening (fog expands gradually)
+    // Reveal starting area — defer exploration until control passes to the player
     if (!useGameStore.getState().isAwakening) {
       this.markExplored(player.x, player.y, SIGHT_DAY);
       this.updateFog(player.x, player.y, SIGHT_DAY);
@@ -435,7 +445,7 @@ export class GameManager {
     // Pause/resume GameLoop when store isPaused changes
     this.gameUnsubscribe = useGameStore.subscribe((state, prev) => {
       if (state.isPaused !== prev.isPaused) {
-        if (state.isPaused) this.gameLoop.pause();
+        if (state.isPaused) { this.gameLoop.pause(); this.surf.quiet(); }
         else if (!document.hidden) this.gameLoop.resume();
       }
     });
@@ -474,6 +484,7 @@ export class GameManager {
 
   private onVisibilityChange = () => {
     if (document.hidden) {
+      this.surf.quiet();
       this.game?.loop.sleep();
       this.gameLoop.pause();
     } else {
@@ -583,11 +594,7 @@ export class GameManager {
     const g = this.scene.add.graphics();
     // A leaf bed lies on the terrain, below characters on every adjacent row.
     g.setDepth(s.type === 'sleeping_spot' ? 1.5 : this.objectDepth(s.x, s.y));
-    this.drawStructure(g, s.type, s.x, s.y, s.fuel);
-    if (['wooden_shelter', 'log_cabin'].includes(s.type) && (s.width ?? 1) > 1) {
-      g.setScale(s.width, 1);
-      g.setPosition(s.x * TS * (1 - s.width), 0);
-    }
+    this.drawStructure(g, s.type, s.x, s.y, s.fuel, s.width);
     g.setData('buildType', s.type);
     this.structureObjects.set(s.id, g);
   }
@@ -747,7 +754,7 @@ export class GameManager {
         // Redraw when fuel changes so water level updates visually
         const g = this.structureObjects.get(s.id)!;
         g.clear();
-        this.drawStructure(g, s.type, s.x, s.y, s.fuel);
+        this.drawStructure(g, s.type, s.x, s.y, s.fuel, s.width);
       }
     }
   }
@@ -1752,11 +1759,12 @@ export class GameManager {
     }
   }
 
-  private drawStructure(g: Phaser.GameObjects.Graphics, type: string, tx: number, ty: number, fuel?: number) {
+  private drawStructure(g: Phaser.GameObjects.Graphics, type: string, tx: number, ty: number, fuel?: number,
+                        tilesWide = type === 'palm_shelter' ? 2 : 1) {
     const cx  = tx * TS + TS / 2;
     const base = ty * TS + TS - 2; // ground anchor
 
-    if (drawCamp(g, type, tx * TS, base, TS)) return;
+    if (drawCamp(g, type, tx * TS, base, TS, tilesWide)) return;
     if (type === 'water_container') {
       // Kokosschale mit Palmenblatt — Regensammler
       const water = fuel ?? 0;
@@ -1778,20 +1786,6 @@ export class GameManager {
         g.fillEllipse(cx, base - 5, 12, 5);
       }
 
-    } else if (type === 'wooden_shelter') {
-      g.fillStyle(0x000000, 0.25);
-      g.fillEllipse(cx, base + 2, 34, 8);
-      g.fillStyle(0x5c3317);
-      g.fillRect(cx - 14, base - 18, 28, 18);
-      g.fillStyle(0x8b5e3c);
-      g.fillRect(cx - 13, base - 20, 26, 16);
-      g.fillStyle(0x3d200e);
-      g.fillRect(cx - 5, base - 18, 10, 18);
-      g.fillStyle(0x6b3a1f);
-      g.fillTriangle(cx - 16, base - 20, cx, base - 44, cx + 16, base - 20);
-      g.fillStyle(0x8b5e3c, 0.4);
-      g.fillTriangle(cx - 12, base - 20, cx, base - 40, cx + 12, base - 20);
-
     } else if (type === 'workbench') {
       g.fillStyle(0x000000, 0.18);
       g.fillEllipse(cx, base + 1, 28, 6);
@@ -1806,33 +1800,6 @@ export class GameManager {
       g.fillRect(cx - 7, base - 20, 2, 5);
       g.fillRect(cx,     base - 21, 2, 5);
       g.fillRect(cx + 5, base - 19, 2, 5);
-
-    } else if (type === 'log_cabin') {
-      g.fillStyle(0x000000, 0.3);
-      g.fillEllipse(cx, base + 2, 36, 9);
-      g.fillStyle(0x4a2e0e);
-      g.fillRect(cx - 15, base - 22, 30, 22);
-      g.fillStyle(0x7a4a1e);
-      for (let row = 0; row < 4; row++) {
-        g.fillRect(cx - 14, base - 22 + row * 5, 28, 3);
-      }
-      g.fillStyle(0x2a1000);
-      g.fillRect(cx - 5, base - 22, 10, 22);
-      g.fillStyle(0x5c2d0a);
-      g.fillTriangle(cx - 17, base - 22, cx, base - 50, cx + 17, base - 22);
-
-    } else if (type === 'bed') {
-      g.fillStyle(0x000000, 0.18);
-      g.fillEllipse(cx, base + 1, 26, 6);
-      g.fillStyle(0x8b5e3c);
-      g.fillRect(cx - 12, base - 14, 24, 14);
-      g.fillStyle(0xe8d5b0);
-      g.fillRect(cx - 10, base - 12, 20, 10);
-      g.fillStyle(0xffffff, 0.9);
-      g.fillRect(cx - 9, base - 11, 18, 5);
-      g.fillStyle(0x8b5e3c);
-      g.fillRect(cx - 12, base - 16, 5, 4);
-      g.fillRect(cx + 7,  base - 16, 5, 4);
 
     } else if (type === 'farm_plot') {
       g.fillStyle(0x5a3010);
@@ -1915,173 +1882,34 @@ export class GameManager {
 
   // ── Player rendering ──────────────────────────────────────────────
 
-  private renderPlayer() {
-    const g = this.playerGraphics!;
+  private renderPlayer(delta: number) {
+    const g = this.playerGraphics;
     if (!g || !this.scene) return;
 
     const { direction } = usePlayerStore.getState().player;
     const cx = this.playerPx + TS / 2;
     const cy = this.playerPy + TS / 2;
-
-    // ── Awakening pose: liegend (pose=0) → stehend (pose=1) ──────────
-    if (useGameStore.getState().isAwakening && this.awakeningPose < 1) {
-      this.renderPlayerLying(g, cx, cy, this.awakeningPose);
-      this.scene.cameras.main.centerOn(cx, cy);
-      return;
-    }
-
-    // ── Walk-cycle — 8 frames, sin-based for smooth feel ─────────────
-    const f = this.walkFrame; // continuous phase, based on distance walked
-    const phase = (f / 8) * Math.PI * 2;
-    const stride    = this.isMoving ? Math.sin(phase) : 0;
+    const waking = useGameStore.getState().isAwakening && this.awakeningPose < 1;
     const { job, message } = useCraftingStore.getState();
-    const carrying = job?.building?.siteId && findSite(job.building.siteId)?.phase === 'carry';
-    const working = !this.isMoving && !!job && job.elapsed < job.duration && !message && !carrying && !useGameStore.getState().isPaused;
-    const gathering = !this.isMoving && this.scene.time.now < this.gatherPoseUntil;
-    const workSwing = working ? Math.sin(this.scene.time.now / 140) * 2 : gathering ? 2 : 0;
-    const bob = this.isMoving ? -Math.abs(Math.sin(phase)) : -Math.abs(workSwing) * 0.3;
-    const legSwing  = this.isMoving ? stride * 5 : 0;   // front/back leg swing ±5px
-    const armSwing  = this.isMoving ? -stride * 4 : workSwing;  // arms opposite to legs
+    const siteId = job?.building?.siteId;
+    const carrying = !!siteId && findSite(siteId)?.phase === 'carry';
+    const working = !waking && !this.isMoving && !!job && job.elapsed < job.duration && !message && !carrying;
+    const now = this.scene.time.now;
+    const gather = !this.isMoving && !waking
+      ? Math.max(0, Math.min(1, 1 - (this.gatherPoseUntil - now) / GATHER_POSE_MS))
+      : 0;
+    this.playerMotion = advancePlayerMotion(this.playerMotion, this.distanceMoved, this.isSprinting, working, delta);
 
-    // Update y-sort depth so player walks behind tall objects
-    const tileY = Math.floor(this.playerPy / TS);
-    g.setDepth(tileY * 1000 + 3);
-
+    g.setDepth(Math.floor(this.playerPy / TS) * 1000 + 3);
     g.clear();
-
-    // ── Shadow ────────────────────────────────────────────────────────
-    g.fillStyle(0x000000, 0.20);
-    g.fillEllipse(cx, cy + 11, 16, 5);
-
-    const side = direction === 'left' || direction === 'right';
-    const facingLeft = direction === 'left';
-
-    // ── Legs ──────────────────────────────────────────────────────────
-    if (side) {
-      // Side view: back leg first (darker), then front leg
-      const backLegY  = cy + 6 + bob - legSwing * 0.5;
-      const frontLegY = cy + 6 + bob + legSwing * 0.5;
-
-      // Back leg (darker)
-      g.fillStyle(0x1e2d3a);
-      g.fillRect(cx - 2, backLegY, 4, 7);
-      g.fillStyle(0x2a1f14); // shoe
-      g.fillEllipse(cx + (facingLeft ? -3 : 2), backLegY + 7, 6, 3);
-
-      // Front leg
-      g.fillStyle(0x2c3e50);
-      g.fillRect(cx - 2, frontLegY, 4, 7);
-      g.fillStyle(0x3a2810); // shoe
-      g.fillEllipse(cx + (facingLeft ? -3 : 2), frontLegY + 7, 6, 3);
-    } else {
-      // Front/back: two legs side by side
-      const lLegLen = 7 + Math.round(legSwing * 0.6);
-      const rLegLen = 7 - Math.round(legSwing * 0.6);
-
-      g.fillStyle(0x2c3e50);
-      g.fillRect(cx - 5, cy + 6 + bob, 4, lLegLen);
-      g.fillStyle(0x1a252f);
-      g.fillRect(cx + 1, cy + 6 + bob, 4, rLegLen);
-      // Feet
-      g.fillStyle(0x3a2810);
-      g.fillEllipse(cx - 3, cy + 6 + bob + lLegLen, 6, 3);
-      g.fillStyle(0x2a1f14);
-      g.fillEllipse(cx + 3, cy + 6 + bob + rLegLen, 6, 3);
-    }
-
-    // ── Body (shirt — trapezoid: wide shoulders, narrower hips) ───────
-    g.fillStyle(0x527c86);
-    g.fillTriangle(cx - 6, cy - 2 + bob, cx + 6, cy - 2 + bob, cx + 4, cy + 7 + bob);
-    g.fillTriangle(cx - 6, cy - 2 + bob, cx + 4, cy + 7 + bob, cx - 4, cy + 7 + bob);
-    // Shirt crease / collar shadow
-    g.fillStyle(0x345762, 0.5);
-    g.fillRect(cx - 1, cy - 1 + bob, 2, 7);
-    // Shoulder highlights
-    g.fillStyle(0x8faeb0, 0.4);
-    g.fillRect(cx - 5, cy - 2 + bob, 2, 3);
-    if (!side) g.fillRect(cx + 3, cy - 2 + bob, 2, 3);
-
-    // ── Arms ──────────────────────────────────────────────────────────
-    const skinColor = 0xf0c88a;
-    const skinDark  = 0xd4a870;
-    if (side) {
-      // One visible arm (front)
-      const ax = facingLeft ? cx - 7 : cx + 4;
-      g.fillStyle(skinColor);
-      g.fillRect(ax, cy - 1 + bob + armSwing, 3, 6);
-      // Hand
-      g.fillStyle(skinDark);
-      g.fillCircle(ax + 1, cy + 5 + bob + armSwing, 2);
-    } else {
-      // Both arms visible
-      g.fillStyle(skinColor);
-      g.fillRect(cx - 8, cy - 1 + bob + armSwing,  3, 6);
-      g.fillRect(cx + 5, cy - 1 + bob - armSwing,  3, 6);
-      // Hands
-      g.fillStyle(skinDark);
-      g.fillCircle(cx - 7, cy + 5 + bob + armSwing, 2);
-      g.fillCircle(cx + 6, cy + 5 + bob - armSwing, 2);
-    }
-
-    // ── Neck ──────────────────────────────────────────────────────────
-    g.fillStyle(skinColor);
-    g.fillRect(cx - 1, cy - 4 + bob, 3, 4);
-
-    // ── Head ──────────────────────────────────────────────────────────
-    g.fillStyle(skinColor);
-    g.fillCircle(cx, cy - 7 + bob, 6);
-
-    // Ear (side view only)
-    if (side) {
-      const earX = facingLeft ? cx + 4 : cx - 4;
-      g.fillStyle(skinDark);
-      g.fillCircle(earX, cy - 7 + bob, 2);
-    }
-
-    // ── Hair ──────────────────────────────────────────────────────────
-    g.fillStyle(0x5d3e2a);
-    g.fillCircle(cx, cy - 11 + bob, 5);
-    g.fillRect(cx - 5, cy - 13 + bob, 11, 5);
-    if (direction !== 'up') {
-      // Front fringe
-      g.fillRect(cx - 5, cy - 10 + bob, 4, 3);
-      if (side) {
-        // Side fringe hangs toward face
-        const fringeX = facingLeft ? cx - 4 : cx + 1;
-        g.fillRect(fringeX, cy - 10 + bob, 3, 4);
-      }
-    }
-
-    // ── Face ──────────────────────────────────────────────────────────
-    if (direction !== 'up') {
-      g.fillStyle(0x2c1810);
-      if (direction === 'left') {
-        g.fillCircle(cx - 3, cy - 7 + bob, 1.2);
-        // Nose hint
-        g.fillStyle(skinDark);
-        g.fillRect(cx - 6, cy - 8 + bob, 1, 2);
-        g.fillStyle(0xc07060, 0.8);
-        g.fillRect(cx - 5, cy - 5 + bob, 3, 1);
-      } else if (direction === 'right') {
-        g.fillCircle(cx + 3, cy - 7 + bob, 1.2);
-        g.fillStyle(skinDark);
-        g.fillRect(cx + 5, cy - 8 + bob, 1, 2);
-        g.fillStyle(0xc07060, 0.8);
-        g.fillRect(cx + 2, cy - 5 + bob, 3, 1);
-      } else {
-        // Front: two eyes + mouth
-        g.fillCircle(cx - 2, cy - 7 + bob, 1.2);
-        g.fillCircle(cx + 2, cy - 7 + bob, 1.2);
-        // Eye whites
-        g.fillStyle(0xffffff, 0.6);
-        g.fillCircle(cx - 2, cy - 7.5 + bob, 0.7);
-        g.fillCircle(cx + 2, cy - 7.5 + bob, 0.7);
-        g.fillStyle(0xc07060, 0.8);
-        g.fillRect(cx - 2, cy - 5 + bob, 4, 1);
-      }
-    }
-
-    // Camera follow
+    drawPlayerArt(g, cx, cy, {
+      direction: waking ? 'down' : direction,
+      motion: this.playerMotion,
+      time: now,
+      gather,
+      carry: carrying,
+      rise: waking ? this.awakeningPose : 1,
+    });
     this.scene.cameras.main.centerOn(cx, cy);
   }
 
@@ -2211,81 +2039,6 @@ export class GameManager {
     }
   }
 
-  // ── Lying-down / rising animation ────────────────────────────────
-  private renderPlayerLying(g: Phaser.GameObjects.Graphics, cx: number, cy: number, pose: number) {
-    g.clear();
-
-    // pose=0: lying flat (rotation=90°), pose=1: standing (rotation=0°)
-    // We simulate rotation by lerping coordinates
-    const angle = (1 - pose) * (Math.PI / 2); // 90° → 0°
-    const cosA = Math.cos(angle);
-    const sinA = Math.sin(angle);
-
-    // Helper: rotate a point around cx,cy and draw offset
-    const rot = (lx: number, ly: number): [number, number] => {
-      const rx = lx * cosA - ly * sinA;
-      const ry = lx * sinA + ly * cosA;
-      return [cx + rx, cy + ry];
-    };
-
-    // Shadow — stretches as player rises
-    g.fillStyle(0x000000, 0.22);
-    g.fillEllipse(cx + (1 - pose) * 4, cy + 10 * pose + 6 * (1 - pose),
-      18 + (1 - pose) * 8, 7 - (1 - pose) * 3);
-
-    // Legs
-    g.fillStyle(0x2c3e50);
-    const [lx1, ly1] = rot(-3, 8);
-    const [lx2, ly2] = rot(2,  8);
-    const [lx3, ly3] = rot(-3, 14);
-    const [lx4, ly4] = rot(2,  14);
-    g.fillTriangle(lx1, ly1, lx2, ly2, lx3, ly3);
-    g.fillStyle(0x1a252f);
-    g.fillTriangle(lx2, ly2, lx3, ly3, lx4, ly4);
-
-    // Body
-    g.fillStyle(0x2471a3);
-    const [bx1, by1] = rot(-5, -1);
-    const [bx2, by2] = rot( 5, -1);
-    const [bx3, by3] = rot( 5,  8);
-    const [bx4, by4] = rot(-5,  8);
-    g.fillTriangle(bx1, by1, bx2, by2, bx3, by3);
-    g.fillTriangle(bx1, by1, bx3, by3, bx4, by4);
-
-    // Arms
-    g.fillStyle(0xfde3a7);
-    const [ax1, ay1] = rot(-8, 0);
-    const [ax2, ay2] = rot(-5, 0);
-    const [ax3, ay3] = rot(-8, 6);
-    const [ax4, ay4] = rot(-5, 6);
-    g.fillTriangle(ax1, ay1, ax2, ay2, ax3, ay3);
-    g.fillTriangle(ax2, ay2, ax3, ay3, ax4, ay4);
-    const [ax5, ay5] = rot(5, 0);
-    const [ax6, ay6] = rot(8, 0);
-    const [ax7, ay7] = rot(5, 6);
-    const [ax8, ay8] = rot(8, 6);
-    g.fillTriangle(ax5, ay5, ax6, ay6, ax7, ay7);
-    g.fillTriangle(ax6, ay6, ax7, ay7, ax8, ay8);
-
-    // Head
-    g.fillStyle(0xfde3a7);
-    const [hx, hy] = rot(0, -7);
-    g.fillCircle(hx, hy, 6);
-
-    // Hair
-    g.fillStyle(0x5d3e2a);
-    g.fillCircle(hx, hy - 3, 5);
-
-    // Closed eyes (unconscious / waking) — only show when nearly lying
-    if (pose < 0.6) {
-      g.fillStyle(0x2c1810);
-      const [ex1, ey1] = rot(-2, -8);
-      const [ex2, ey2] = rot( 2, -8);
-      g.fillRect(ex1 - 2, ey1 - 0.5, 3, 1);
-      g.fillRect(ex2 - 2, ey2 - 0.5, 3, 1);
-    }
-  }
-
   // ── Fog of War ────────────────────────────────────────────────────
 
   private markExplored(px: number, py: number, radius: number) {
@@ -2303,11 +2056,11 @@ export class GameManager {
     }
   }
 
+  private fogKey = '';
+
   private updateFog(px: number, py: number, sightRadius: number) {
     const g = this.fogGraphics!;
     if (!g || !this.scene) return;
-
-    g.clear();
 
     const cam = this.scene.cameras.main;
     const tx0 = Math.max(0, Math.floor(cam.worldView.x / TS) - 1);
@@ -2320,6 +2073,12 @@ export class GameManager {
     const litCampfires = (useWorldStore.getState().world?.structures ?? [])
       .filter(s => s.type === 'campfire' && (s.fuel ?? 0) > 0);
 
+    const key = [px, py, sightRadius, cam.worldView.x, cam.worldView.y, cam.width, cam.height,
+      ...litCampfires.flatMap(fire => [fire.x, fire.y])].join(',');
+    if (key === this.fogKey) return;
+    this.fogKey = key;
+    g.clear();
+
     const isVisible = (tx: number, ty: number): boolean => {
       const dx = tx - px, dy = ty - py;
       if (dx * dx + dy * dy <= r2) return true;
@@ -2329,8 +2088,20 @@ export class GameManager {
       });
     };
 
+    // Feather only the visible side of the fog. Unseen tiles stay fully opaque.
+    const fog = 0x081820;
+    const edge = (x: number, y: number) => {
+      let gap = sightRadius - Math.hypot(x - px, y - py);
+      for (const fire of litCampfires) {
+        gap = Math.max(gap, CAMPFIRE_SIGHT - Math.hypot(x - fire.x, y - fire.y));
+      }
+      const width = Math.min(2.4, sightRadius * 0.32);
+      const p = Math.max(0, Math.min(1, 1 - gap / width));
+      return p * p * (3 - 2 * p);
+    };
+
     // Cover screen margins outside the tile range (world edges, camera overshoot)
-    g.fillStyle(0x000000, 1);
+    g.fillStyle(fog, 1);
     const worldPxW = WORLD_CONFIG.width  * TS;
     const worldPxH = WORLD_CONFIG.height * TS;
     // Left/right/top/bottom strips beyond the world
@@ -2343,13 +2114,22 @@ export class GameManager {
     if (cam.worldView.bottom > worldPxH)
       g.fillRect(cam.worldView.x, worldPxH, cam.worldView.width, cam.worldView.bottom - worldPxH);
 
-    // Draw dark segments row by row — merges contiguous dark tiles into one
-    // fillRect, keeping total draw calls to ~40 instead of ~700.
-    g.fillStyle(0x000000, 1);
+    // Merge contiguous dark tiles into one rectangle per segment.
+    g.fillStyle(fog, 1);
     for (let ty = ty0; ty <= ty1; ty++) {
       let segStart = -1;
       for (let tx = tx0; tx <= tx1; tx++) {
         const dark = !isVisible(tx, ty);
+        if (!dark) {
+          const a = edge(tx - 0.5, ty - 0.5), b = edge(tx + 0.5, ty - 0.5);
+          const c = edge(tx - 0.5, ty + 0.5), d = edge(tx + 0.5, ty + 0.5);
+          if (a + b + c + d > 0) {
+            if (this.game?.renderer.type === Phaser.CANVAS) g.fillStyle(fog, (a + b + c + d) / 4);
+            else g.fillGradientStyle(fog, fog, fog, fog, a, b, c, d);
+            g.fillRect(tx * TS, ty * TS, TS, TS);
+            g.fillStyle(fog, 1);
+          }
+        }
         if (dark && segStart === -1) {
           segStart = tx;
         } else if (!dark && segStart !== -1) {
@@ -2656,10 +2436,7 @@ export class GameManager {
     const delta = Math.min(rawDelta, 100);
     const buildJob = useCraftingStore.getState().job?.building;
     if (buildJob) {
-      const carrying = buildJob.siteId && findSite(buildJob.siteId)?.phase === 'carry';
-      const movement = this.keys && ['A', 'D', 'W', 'S', 'LEFT', 'RIGHT', 'UP', 'DOWN'].some(k => this.keys![k].isDown);
-      const state = useGameStore.getState();
-      if ((!carrying && movement) || this.keyPressed.space || this.keyPressed.e || this.keyPressed.f || state.showSleepMenu || state.isAwakening || state.craftingOpen || state.gatherMenuOpen || state.placementMode) useCraftingStore.getState().cancel();
+      if (this.keyPressed.space || this.keyPressed.e || this.keyPressed.f || state.showSleepMenu || state.isAwakening || state.craftingOpen || state.gatherMenuOpen || state.placementMode) useCraftingStore.getState().cancel();
     }
     this.craftingDelta += delta;
     if (this.craftingDelta >= (buildJob ? 500 : 100)) {
@@ -2675,7 +2452,7 @@ export class GameManager {
     }
     if (this.placementGraphics) this.placementGraphics.clear();
 
-    this.updateAwakening(delta);
+    this.updateAwakening(Math.min(rawDelta, 350));
     const awakening = useGameStore.getState().isAwakening;
 
     // Gameplay only when not awakening
@@ -2693,7 +2470,7 @@ export class GameManager {
       this.updatePlayerMovement(delta);
     }
 
-    this.gameLoop.update(delta);
+    if (!awakening) this.gameLoop.update(delta);
     const tick = this.gameLoop.isTickReady();
 
     if (!awakening) {
@@ -2717,7 +2494,7 @@ export class GameManager {
     if (this.isRaining) this.updateRain(delta);
 
     // Always render
-    this.renderPlayer();
+    this.renderPlayer(delta);
     const elapsed = useGameStore.getState().elapsedTime;
     this.updateDayNight(elapsed);
     if (!awakening) this.updateFire();
@@ -2732,12 +2509,12 @@ export class GameManager {
       }
     }
 
-    // Fog — always runs, uses awakening sight override during sequence
+    // The camera reveals the starting area without changing the gameplay sight radius.
     {
       const { x, y } = usePlayerStore.getState().player;
-      const overrideSight = this.awakeningOverrideSight();
-      const sight = overrideSight !== null ? overrideSight : this.getSightRadius(elapsed);
-      if (sight > 0 && (tick || overrideSight !== null)) this.markExplored(x, y, sight);
+      if (this.surfGraphics && this.cachedWorld) this.surf.update(this.surfGraphics, this.cachedWorld.tileMap, TS, x, y, delta);
+      const sight = this.getSightRadius(elapsed);
+      if (tick || state.isAwakening && !awakening) this.markExplored(x, y, sight);
       this.updateFog(x, y, sight);
     }
   }
@@ -2788,18 +2565,6 @@ export class GameManager {
         return;
       }
     }
-  }
-
-  // Returns the sight radius override during awakening (0 = not awakening)
-  awakeningOverrideSight(): number | null {
-    if (!useGameStore.getState().isAwakening) return null;
-    const t = this.awakeningTimer;
-    // Phase 1+2 (0–4000ms): sight = 0
-    if (t < 4000) return 0;
-    // Phase 3 (4000–16000ms): sight grows 0 → SIGHT_DAY over 12s
-    const p = Math.min(1, (t - 4000) / 12000);
-    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-    return Math.round(eased * SIGHT_DAY);
   }
 
   private initRainDrops() {
@@ -2966,7 +2731,7 @@ export class GameManager {
 
   private playThunder() {
     try {
-      const ctx = this.getRainCtx();
+      const ctx = Howler.ctx;
       const dur = 1.5 + Math.random() * 1.5;
       const buf = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
       const data = buf.getChannelData(0);
@@ -2981,21 +2746,14 @@ export class GameManager {
       lpf.frequency.value = 180;
       const gain = ctx.createGain();
       gain.gain.value = 0.5;
-      src.connect(lpf); lpf.connect(gain); gain.connect(ctx.destination);
+      src.connect(lpf); lpf.connect(gain); gain.connect(musicManager.effects!);
       src.start();
     } catch {}
   }
 
-  private rainAudioCtx: AudioContext | null = null;
-
-  private getRainCtx(): AudioContext {
-    if (!this.rainAudioCtx) this.rainAudioCtx = new AudioContext();
-    return this.rainAudioCtx;
-  }
-
   private updateRainSound(alpha: number) {
     try {
-      const ctx = this.getRainCtx();
+      const ctx = Howler.ctx;
       if (alpha > 0.01) {
         if (!this.rainGainNode) {
           // White noise buffer
@@ -3015,7 +2773,7 @@ export class GameManager {
           gain.gain.value = 0;
           src.connect(filter);
           filter.connect(gain);
-          gain.connect(ctx.destination);
+          gain.connect(musicManager.effects!);
           src.start();
           this.rainAudioNode = src;
           this.rainGainNode = gain;
@@ -3024,7 +2782,7 @@ export class GameManager {
       } else if (this.rainGainNode) {
         this.rainGainNode.gain.setTargetAtTime(0, ctx.currentTime, 0.5);
         setTimeout(() => {
-          try { (this.rainAudioNode as AudioBufferSourceNode)?.stop(); } catch {}
+          try { this.rainAudioNode?.stop(); } catch {}
           this.rainAudioNode = null;
           this.rainGainNode = null;
         }, 2000);
@@ -3069,57 +2827,20 @@ export class GameManager {
   }
 
   private updateAwakening(delta: number) {
-    if (!useGameStore.getState().isAwakening) return;
-    this.awakeningTimer += delta;
-    const t = this.awakeningTimer;
-    const store = useGameStore.getState();
-
-    // Phase 1 (0–2000ms): overlay schwarz, Spieler liegt
-    if (t < 2000) {
-      this.awakeningOverlay?.setAlpha(1);
-      this.awakeningPose = 0;
-      store.setAwakeningBlur(0);
-      return;
+    const game = useGameStore.getState();
+    if (!game.isAwakening) return;
+    const clock = useIntroClock.getState();
+    const ms = Math.min(INTRO_MS, clock.ms + delta);
+    this.awakeningPose = awakeningFrame(ms).rise;
+    this.keyPressed = { space: false, e: false, f: false };
+    if (ms === INTRO_MS) {
+      game.setAwakening(false);
+      // Refresh pointer coordinates after React removes the camera transform.
+      requestAnimationFrame(() => this.game?.scale.updateBounds());
+      useIntroClock.setState({ ms });
+    } else {
+      useIntroClock.setState({ ms });
     }
-
-    // Phase 2 (2000–4000ms): overlay blendet schnell aus — Spieler liegt sichtbar
-    if (t < 4000) {
-      const p = (t - 2000) / 2000;
-      const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-      this.awakeningOverlay?.setAlpha(Math.max(0, 1 - eased));
-      this.awakeningPose = 0;
-      store.setAwakeningBlur(0);
-      return;
-    }
-
-    // Overlay weg ab Phase 3
-    if (this.awakeningOverlay) {
-      this.awakeningOverlay.setAlpha(0);
-      this.awakeningOverlay.destroy();
-      this.awakeningOverlay = null;
-    }
-
-    // Phase 3 (4000–13000ms): Fog öffnet sich + Blur löst sich auf, Spieler liegt noch
-    if (t < 13000) {
-      this.awakeningPose = 0;
-      const blurP = Math.min(1, (t - 4000) / 9000);
-      store.setAwakeningBlur(Math.max(0, 8 * (1 - blurP)));
-      return;
-    }
-
-    // Phase 4 (13000–16000ms): Spieler steht auf — Welt bereits sichtbar
-    if (t < this.AWAKENING_DURATION) {
-      const riseP = (t - 13000) / 3000;
-      const riseEased = riseP < 0.5 ? 2 * riseP * riseP : 1 - Math.pow(-2 * riseP + 2, 2) / 2;
-      this.awakeningPose = riseEased;
-      store.setAwakeningBlur(0);
-      return;
-    }
-
-    // Fertig
-    this.awakeningPose = 1;
-    store.setAwakeningBlur(0);
-    store.setAwakening(false);
   }
 
   private updateSpearLunge(delta: number) {
@@ -3689,7 +3410,7 @@ export class GameManager {
 
     const pm = useGameStore.getState().placementMode;
     const reason = planConstruction(recipeId, tx, ty, pm?.sourceId, !!pm?.sourceId);
-    useCraftingStore.setState({ message: reason ?? 'Bauplan gesetzt. Direkt daneben Material uebernehmen und Bauen waehlen.' });
+    useCraftingStore.setState({ message: reason ?? '' });
     if (!reason) {
       const site = useWorldStore.getState().world?.constructionSites?.at(-1);
       useGameStore.setState({ constructionSelected: site?.id ?? null });
@@ -3753,6 +3474,8 @@ export class GameManager {
   }
 
   private updatePlayerMovement(delta: number) {
+    this.distanceMoved = 0;
+    this.isSprinting = false;
     if (useGameStore.getState().craftingOpen) { this.isMoving = false; return; }
     if (!this.keys) return;
     const { player, movePlayer, setDirection, updateStats } = usePlayerStore.getState();
@@ -3767,8 +3490,6 @@ export class GameManager {
     // Stumble freeze — block all movement during stumble
     if (this.stumbleFreezeMs > 0) {
       this.isMoving = false;
-      this.walkFrame = 0;
-
       return;
     }
 
@@ -3803,11 +3524,7 @@ export class GameManager {
     else if (this.keys.S.isDown || this.keys.DOWN.isDown) vy = 1;
 
     this.isMoving = vx !== 0 || vy !== 0;
-    if (!this.isMoving) {
-      this.walkFrame = 0;
-
-      return;
-    }
+    if (!this.isMoving) return;
 
     // Close gather menu on movement
     if (useGameStore.getState().gatherMenuOpen) {
@@ -3871,8 +3588,9 @@ export class GameManager {
 
     // Footstep sounds — trigger every STEP_DISTANCE px
     const distMoved = Math.hypot(this.playerPx - previousPx, this.playerPy - previousPy);
+    this.distanceMoved = distMoved;
     this.isMoving = distMoved > 0.01;
-    this.walkFrame = this.isMoving ? (this.walkFrame + distMoved / 5) % 8 : 0;
+    this.isSprinting = this.isMoving && isSprinting;
     this.footstepAccum += distMoved;
     if (this.footstepAccum >= this.STEP_DISTANCE) {
       this.footstepAccum = 0;
@@ -3884,11 +3602,8 @@ export class GameManager {
     }
 
     // Direction from dominant axis
-    if (Math.abs(vx) >= Math.abs(vy)) {
-      setDirection(vx < 0 ? 'left' : 'right');
-    } else {
-      setDirection(vy < 0 ? 'up' : 'down');
-    }
+    const direction = Math.abs(vx) >= Math.abs(vy) ? vx < 0 ? 'left' : 'right' : vy < 0 ? 'up' : 'down';
+    if (direction !== player.direction) setDirection(direction);
   }
 
   private onGameTick() {
@@ -4475,7 +4190,7 @@ export class GameManager {
       }
 
       // Award gather skill XP
-      this.gatherPoseUntil = (this.scene?.time.now ?? 0) + 240;
+      this.gatherPoseUntil = (this.scene?.time.now ?? 0) + GATHER_POSE_MS;
       const gatherGrant = GATHER_SKILL_XP[giveType] ?? GATHER_SKILL_XP[resource.type];
       if (gatherGrant) {
         usePlayerStore.getState().gainSkillXp(gatherGrant.skill, gatherGrant.xp);
@@ -4683,7 +4398,7 @@ export class GameManager {
 
   private playMiningSound(hard = false) {
     try {
-      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const ctx = Howler.ctx;
       // Impact thud
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -4692,7 +4407,7 @@ export class GameManager {
       osc.frequency.exponentialRampToValueAtTime(hard ? 60 : 40, ctx.currentTime + 0.12);
       gain.gain.setValueAtTime(0.28, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
-      osc.connect(gain); gain.connect(ctx.destination);
+      osc.connect(gain); gain.connect(musicManager.effects!);
       osc.start(); osc.stop(ctx.currentTime + 0.18);
       // Metallic noise burst
       const sr = ctx.sampleRate;
@@ -4704,9 +4419,9 @@ export class GameManager {
       const g2 = ctx.createGain();
       g2.gain.setValueAtTime(hard ? 0.18 : 0.12, ctx.currentTime);
       g2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.06);
-      src.connect(g2); g2.connect(ctx.destination);
+      src.connect(g2); g2.connect(musicManager.effects!);
       src.start();
-      setTimeout(() => ctx.close(), 400);
+
     } catch (_) {}
   }
 
@@ -4728,6 +4443,8 @@ export class GameManager {
   }
 
   destroy() {
+    this.resizeObserver.disconnect();
+    useIntroClock.setState({ ms: 0 });
     useCraftingStore.getState().cancel();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.worldUnsubscribe?.();
@@ -4753,6 +4470,9 @@ export class GameManager {
     this.seagulls.forEach(a => a.g.destroy()); this.seagulls = [];
     this.butterflies.forEach(a => a.g.destroy()); this.butterflies = [];
     this.rats.forEach(a => a.g.destroy()); this.rats = [];
+    this.surf.destroy();
+    this.rainAudioNode?.stop();
+    this.gullCalls.forEach(call => call.unload());
     this.footstepAudio.destroy();
   }
 
@@ -5368,10 +5088,11 @@ export class GameManager {
 
   private playSeagullCry(volume: number) {
     try {
-      const file = Math.random() < 0.5 ? 'Möwe 1.mp3' : 'Möwe 2.mp3';
-      const audio = new Audio(`/music/${encodeURIComponent(file)}`);
-      audio.volume = Math.min(1, volume * 0.9);
-      audio.play().catch(() => {});
+      const i = Math.random() < 0.5 ? 0 : 1;
+      const call = this.gullCalls[i] ??= new Howl({ src: [`/music/Möwe ${i + 1}.mp3`] });
+      call.volume(volume * musicManager.volume * 0.72);
+      call.rate(0.94 + Math.random() * 0.12);
+      call.play();
     } catch {}
   }
 

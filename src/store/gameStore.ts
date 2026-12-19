@@ -73,10 +73,8 @@ interface GameStore {
 
   // Shipwreck awakening sequence
   isAwakening: boolean;
-  awakeningBlur: number;   // px blur applied to canvas, fades 0→0 during rising
   isNewGame: boolean;
   setAwakening: (v: boolean) => void;
-  setAwakeningBlur: (v: number) => void;
   setIsNewGame: (v: boolean) => void;
 
   nextRainAt: number | null;
@@ -137,13 +135,8 @@ export const useGameStore = create<GameStore>()(
       toggleDevRain: () => set(s => ({ devRain: !s.devRain })),
       setDevRain: (v) => set({ devRain: v }),
       isAwakening: false,
-      awakeningBlur: 0,
       isNewGame: false,
       setAwakening: (v) => set({ isAwakening: v }),
-      setAwakeningBlur: (v) => {
-        const blur = Math.round(v * 10) / 10;
-        if (get().awakeningBlur !== blur) set({ awakeningBlur: blur });
-      },
       setIsNewGame: (v) => set({ isNewGame: v }),
       craftingOpen: false,
       techbaumOpen: false,
@@ -218,17 +211,16 @@ export const useGameStore = create<GameStore>()(
     {
       name: 'survival-game-save',
       partialize: (s) => {
-        const { isAwakening, awakeningBlur, isNewGame, devRain, isRaining, setRaining, freeCraft,
-                setAwakening, setAwakeningBlur, setIsNewGame, setDevRain, toggleFreeCraft, toggleDevMode, toggleDevRain, ...rest } = s;
-        void isAwakening; void awakeningBlur; void isNewGame; void devRain; void isRaining; void setRaining; void freeCraft;
-        void setAwakening; void setAwakeningBlur; void setIsNewGame; void setDevRain; void toggleFreeCraft; void toggleDevMode; void toggleDevRain;
+        const { isAwakening, isNewGame, devRain, isRaining, setRaining, freeCraft,
+                setAwakening, setIsNewGame, setDevRain, toggleFreeCraft, toggleDevMode, toggleDevRain, ...rest } = s;
+        void isAwakening; void isNewGame; void devRain; void isRaining; void setRaining; void freeCraft;
+        void setAwakening; void setIsNewGame; void setDevRain; void toggleFreeCraft; void toggleDevMode; void toggleDevRain;
         return rest;
       },
       onRehydrateStorage: () => (state) => {
         if (state) {
           state.isRaining = false;
           state.isAwakening = false;
-          state.awakeningBlur = 0;
           state.isNewGame = false;
           state.isPaused = false;
           state.gatherMenuOpen = false;

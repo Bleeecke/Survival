@@ -4,10 +4,36 @@ const { ArtGraphics } = require('../scripts/art-graphics.cjs');
 const { drawTerrain, drawTerrainEdges, isLowShore, TERRAIN_COLORS } = require('../src/services/phaser/TerrainArt.ts');
 const { drawResourceArt, RESOURCE_ART_TYPES } = require('../src/services/phaser/ResourceArt.ts');
 const { SpriteFactory } = require('../src/services/phaser/SpriteFactory.ts');
+const { advancePlayerMotion, drawPlayerArt, STILL_PLAYER } = require('../src/services/phaser/PlayerArt.ts');
+const { drawCamp, drawConstruction } = require('../src/services/phaser/CampArt.ts');
 const { collectCliffEdges, connectCliffEdges, cliffSurface, drawCliffs } = require('../src/services/phaser/CliffArt.ts');
 const fs = require('node:fs');
 const ts = require('typescript');
 const { buildTrails, drawTrails } = require('../src/services/phaser/TrailArt.ts');
+
+test('player gait follows distance, blends to a stop and draws each facing and activity within its footprint', () => {
+  const walk = advancePlayerMotion(STILL_PLAYER, 8, false, false, 80);
+  const sprint = advancePlayerMotion(walk, 4, true, false, 20);
+  const stop = advancePlayerMotion(sprint, 0, false, true, 80);
+  assert.ok(walk.phase > 0 && walk.walk > 0 && walk.run === 0);
+  assert.ok(sprint.phase > walk.phase && sprint.run > 0);
+  assert.equal(stop.phase, sprint.phase);
+  assert.ok(stop.walk > 0 && stop.walk < sprint.walk && stop.work > 0);
+  const poses = [
+    { motion: STILL_PLAYER }, { motion: walk }, { motion: sprint }, { motion: stop },
+    { motion: STILL_PLAYER, gather: 0.5 }, { motion: walk, carry: true },
+    { motion: STILL_PLAYER, rise: 0 }, { motion: STILL_PLAYER, rise: 0.6 },
+  ];
+  for (const direction of ['down', 'up', 'left', 'right']) {
+    const renders = poses.map(pose => {
+      const graphics = new ArtGraphics();
+      drawPlayerArt(graphics, 32, 32, { direction, time: 190, ...pose });
+      assert.ok(graphics.bounds.every(([x, y]) => x >= 12 && x <= 52 && y >= 12 && y <= 52), direction);
+      return graphics.svg(64, 64);
+    });
+    assert.equal(new Set(renders).size, poses.length);
+  }
+});
 
 test('subtle trails connect water to ramps without crossing blockers or unmarked cliffs', () => {
   const tiles = Array.from({ length: 14 }, (_, y) => Array.from({ length: 14 }, (_, x) => ({
@@ -113,6 +139,22 @@ test('leaf bedding stays below the player from north, south and on the same tile
     preview.createStructureObject({ id: 'shelter', type: 'palm_shelter', x: 5, y });
     assert.ok(preview.structureObjects.get('shelter').depth > (y - 1) * 1000 + 3, 'upright shelters still occlude a player behind them');
   }
+});
+
+test('camp artwork keeps each footprint and uses the same shelter and bedding shapes during construction', () => {
+  for (const [type, tiles] of [['sleeping_spot', 1], ['bed', 1], ['campfire', 1], ['arbeitsplatz', 1], ['palm_shelter', 2], ['wooden_shelter', 3], ['log_cabin', 4]]) {
+    const finished = new ArtGraphics();
+    const staged = new ArtGraphics();
+    assert.equal(drawCamp(finished, type, 32, 94, 32, tiles), true);
+    drawConstruction(staged, 32, 64, tiles * 32, 32, 1, false, type);
+    assert.deepEqual(staged.parts.slice(0, finished.parts.length), finished.parts, type);
+    for (const [x, y] of finished.bounds) {
+      assert.ok(x >= 27 && x <= 32 + tiles * 32 + 5 && y <= 94 + 5, `${type}: ${x},${y}`);
+    }
+  }
+  const narrow = new ArtGraphics();
+  drawCamp(narrow, 'log_cabin', 32, 94, 32, 1);
+  assert.ok(narrow.bounds.every(([x]) => x >= 28 && x <= 68), 'saved narrow cabins use their actual width');
 });
 
 test('landmark trees remain at least three times taller than ordinary wood trees', () => {
@@ -301,9 +343,10 @@ test('pause freezes the complete world update and survives returning to the brow
   const state = { isPaused: true, phase: 'playing' };
   const doc = { hidden: false };
   const preview = new Function('useGameStore', 'document', `${js}; return new Preview();`)({ getState: () => state }, doc);
-  let resumed = 0, paused = 0, worldUpdates = 0;
+  let resumed = 0, paused = 0, worldUpdates = 0, quiet = 0;
   Object.assign(preview, {
     scene: {}, skipFrames: 0, updateConstructionArt() {},
+    surf: { quiet() { quiet++; } },
     updateWorldVisibility() { worldUpdates++; },
     game: { loop: { sleep() {}, wake() {}, resetDelta() {} } },
     gameLoop: { pause() { paused++; }, resume() { resumed++; } },
@@ -315,6 +358,7 @@ test('pause freezes the complete world update and survives returning to the brow
   doc.hidden = false;
   preview.onVisibilityChange();
   assert.equal(paused, 1);
+  assert.equal(quiet, 1);
   assert.equal(resumed, 0, 'tab return must preserve the open pause menu');
   state.isPaused = false;
   preview.onVisibilityChange();
@@ -430,4 +474,22 @@ test('legacy rain schedules get a persisted clock time instead of an afternoon w
   assert.ok(scheduled >= 1200000 && scheduled < 1800000);
   preview.updateWeather(100);
   assert.equal(state.nextRainAt, scheduled);
+});
+
+test('awakening reveals the beach continuously and completes in the gameplay pose', () => {
+  const { awakeningFrame, INTRO_MS } = require('../src/services/game/awakening.ts');
+  let prev = awakeningFrame(0);
+  assert.equal(prev.cover, 1);
+  assert.equal(prev.rise, 0);
+  for (let ms = 1; ms <= INTRO_MS; ms++) {
+    const frame = awakeningFrame(ms);
+    for (const key of ['blur', 'closeup', 'cover', 'vignette']) {
+      assert.ok(frame[key] <= prev[key] && frame[key] >= 0);
+      assert.ok(prev[key] - frame[key] < 0.005);
+    }
+    assert.ok(frame.rise >= prev.rise && frame.rise <= 1);
+    assert.equal(frame.first * frame.second, 0);
+    prev = frame;
+  }
+  assert.deepEqual(prev, { cover: 0, blur: 0, closeup: 0, rise: 1, first: 0, second: 0, vignette: 0 });
 });
