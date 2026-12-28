@@ -346,7 +346,7 @@ test('pause freezes the complete world update and survives returning to the brow
   let resumed = 0, paused = 0, worldUpdates = 0, quiet = 0;
   Object.assign(preview, {
     scene: {}, skipFrames: 0, updateConstructionArt() {},
-    surf: { quiet() { quiet++; } },
+    sounds: { quiet() { quiet++; } },
     updateWorldVisibility() { worldUpdates++; },
     game: { loop: { sleep() {}, wake() {}, resetDelta() {} } },
     gameLoop: { pause() { paused++; }, resume() { resumed++; } },
