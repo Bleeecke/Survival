@@ -16,7 +16,7 @@ export function beachCamp(hillside = false, harvest = false) {
   resource('palm_tree',-4,-4,3);
   resource('sticks',3,-1,2);
   resource('coconut',1,-1,2);
-  resource('flint',-6,0);
+  resource('flint',harvest ? -6 : -4,0);
   resource('pebbles',2,3);
   resource('berry_bush',5,0,3);
   resource('bamboo',4,-3,3);

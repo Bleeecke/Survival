@@ -1,10 +1,13 @@
+import { Canopy } from './Canopy';
+import { IslandLoot, looseItem, lootName, type Find } from './IslandLoot';
+import { itemCondition } from '../game/inventory';
 import { GroundCollision } from './GroundCollision';
 import type { WorldState } from '../../types/world';
 import { Howler, Howl } from 'howler';
 import { musicManager } from '../MusicManager';
 import { Surf } from './Surf';
 import { preloadTerrain } from './IslandSurface';
-import { drawBeachAnimal, drawCastaway, drawWildBoar, preloadActors, showActor } from './IslandActors';
+import { bird, drawBeachAnimal, drawCastaway, drawWildBoar, preloadActors, showActor } from './IslandActors';
 import { floraTexture, preloadFlora } from './IslandFlora';
 import { paintStructure } from './IslandCamp';
 import { awakeningFrame, INTRO_MS, useIntroClock } from '../game/awakening';
@@ -252,6 +255,7 @@ export class GameManager {
   private resizeObserver: ResizeObserver;
 
   constructor(container: HTMLElement) {
+    this.loot=new IslandLoot(container,f=>this.chooseLoot(f));
     this.initPhaser(container);
     // Phaser RESIZE reads the cinematic CSS zoom as a change in canvas size.
     this.resizeObserver = new ResizeObserver(([entry]) => {
@@ -313,7 +317,7 @@ export class GameManager {
     // Camera setup
     const cam = this.scene.cameras.main;
     cam.setBounds(0, 0, WORLD_CONFIG.width * TS, WORLD_CONFIG.height * TS);
-    cam.setZoom(Math.max(1.35, Math.min(4, cam.width/535, cam.height/295)));
+    cam.setZoom(Math.max(1.35, Math.min(4, window.innerWidth/535, cam.width/385, cam.height/295)));
     this.scene.input.on('wheel', (ptr: Phaser.Input.Pointer, _objects: unknown[], _dx: number, dy: number) => {
       if (useGameStore.getState().isPaused || !dy) return;
       cam.setZoom(Phaser.Math.Clamp(cam.zoom * (dy < 0 ? 1.15 : 1/1.15), 1, 5));
@@ -337,6 +341,7 @@ export class GameManager {
     for (const s of world.structures) {
       this.createStructureObject(s);
     }
+    this.syncDroppedItems(world);
     this.createJungleCanopyObjects(world);
 
     this.playerGraphics = this.scene.add.graphics();
@@ -402,6 +407,7 @@ export class GameManager {
 
     // Click: placement confirm OR weapon use
     this.scene.input.on('pointerdown', (ptr: Phaser.Input.Pointer) => {
+      this.approach=undefined;
       aim(ptr);
       const pm = useGameStore.getState().placementMode;
       if (pm) {
@@ -439,6 +445,12 @@ export class GameManager {
     this.spawnLizards(world);
     this.spawnParrots(world);
     this.spawnSeagulls(world);
+    if(world.structures.some(s=>s.id==='strand-feuer')){
+      const gull=this.seagulls[0];
+      if(gull)Object.assign(gull,{orbitCx:78*TS,orbitCy:212*TS,orbitRadius:2.65*TS,orbitSpeed:.43});
+      const parrot=this.parrots[0];
+      if(parrot)Object.assign(parrot,{px:77*TS,py:204.55*TS,facingLeft:false});
+    }
     this.spawnButterflies(world);
     this.spawnRats(world);
 
@@ -792,60 +804,16 @@ export class GameManager {
     }
   }
 
-  private static DROP_NAMES: Record<string, string> = {
-    wood: 'Holz', stone: 'Stein', sticks: 'Äste', pebbles: 'Bruchstein',
-    flint: 'Feuerstein', driftwood: 'Treibholz', shells: 'Muscheln',
-    palm_leaf: 'Palmenblatt', herbs: 'Kräuter', fiber: 'Fasern',
-    mushroom: 'Pilze', exotic_fruit: 'Exotische Frucht', vine: 'Lianen',
-    iron_ore: 'Eisenerz', food: 'Beeren', berry_bush: 'Beeren',
-    coconut: 'Kokosnuss', coconut_shell: 'Kokosschale', tree_resin: 'Baumharz',
-    fish: 'Fisch', turtle_meat: 'Schildkrötenfleisch', turtle_shell: 'Schildkrötenpanzer',
-    crab_meat: 'Krabbenfleisch', cooked_turtle: 'Gek. Schildkröte',
-    cooked_crab: 'Gek. Krabbe', water: 'Wasser',
-  };
-
   private createDroppedItemObject(drop: any) {
     if (!this.scene) return;
     const g = this.scene.add.graphics();
     g.setDepth(drop.y * 1000 + 1);
-    this.drawDroppedItem(g, drop.resourceId, drop.x, drop.y);
-
-    // Hover tooltip
-    const cx = drop.x * TS + TS / 2;
-    const cy = drop.y * TS + TS / 2;
-    g.setInteractive(new Phaser.Geom.Rectangle(cx - 10, cy - 12, 20, 18), Phaser.Geom.Rectangle.Contains);
-
-    let tooltip: Phaser.GameObjects.Container | null = null;
-
-    g.on('pointerover', () => {
-      if (!this.scene) return;
-      const name = GameManager.DROP_NAMES[drop.resourceId] ?? drop.resourceId;
-      const label = `${name}  ×${drop.quantity}`;
-
-      const bg = this.scene.add.graphics();
-      const text = this.scene.add.text(0, 0, label, {
-        fontSize: '11px',
-        color: '#f1f5f9',
-        backgroundColor: undefined,
-        padding: { x: 0, y: 0 },
-      });
-      const tw = text.width + 12;
-      const th = text.height + 8;
-      bg.fillStyle(0x0f172a, 0.9);
-      bg.fillRoundedRect(-tw / 2, -th - 2, tw, th, 4);
-      bg.lineStyle(1, 0x475569, 0.8);
-      bg.strokeRoundedRect(-tw / 2, -th - 2, tw, th, 4);
-      text.setPosition(-tw / 2 + 6, -th - 2 + 4);
-
-      tooltip = this.scene.add.container(cx, cy, [bg, text]);
-      tooltip.setDepth(drop.y * 1000 + 500);
-      tooltip.setScrollFactor(1);
-    });
-
-    g.on('pointerout', () => {
-      tooltip?.destroy();
-      tooltip = null;
-    });
+    const art=floraTexture(this.scene,drop.resourceId,artHash(drop.x,drop.y),1,1);
+    if(art && looseItem({...drop,type:drop.resourceId})){
+      const icon=this.scene.add.image((drop.x+.5)*TS,(drop.y+1)*TS-4,art.key)
+        .setOrigin(art.originX,art.originY).setScale(art.scale).setDepth(g.depth);
+      g.once('destroy',()=>icon.destroy());
+    } else this.drawDroppedItem(g, drop.resourceId, drop.x, drop.y);
 
     this.droppedItemObjects.set(drop.id, g);
   }
@@ -2407,19 +2375,14 @@ export class GameManager {
            py > v.y - margin && py < v.bottom + margin;
   }
 
-  private updateWorldVisibility() {
+  private canopy=new Canopy();
+  private updateWorldVisibility(delta=16) {
     const world = useWorldStore.getState().world;
     if (!this.scene || !world) return;
     const hour = (useGameStore.getState().elapsedTime % DAY_DURATION_MS) / DAY_DURATION_MS * 24;
-    const revealPlayer = (sprite: Phaser.GameObjects.Image) => {
-      // Fade a foreground crown only where it would hide the walking character.
-      const dy = sprite.y - this.playerPy - TS / 2;
-      const dx = this.playerPx + TS / 2 - sprite.x;
-      const behind = dy > TS / 2 && dy < sprite.displayHeight
-        && dx > -sprite.displayWidth * sprite.originX
-        && dx < sprite.displayWidth * (1 - sprite.originX) - sprite.displayHeight * 0.4;
-      sprite.setAlpha(behind ? 0.32 : 1);
-    };
+    this.canopy.clean();
+    const revealPlayer = (sprite:Phaser.GameObjects.Image) =>
+      this.canopy.reveal(sprite,this.playerPx+TS/2,this.playerPy+TS/2,delta);
     // Graphics replay their geometry even offscreen; include overhanging crowns and shadows.
     const margin = 8 * TS;
     const v = this.scene.cameras.main.worldView;
@@ -2453,7 +2416,7 @@ export class GameManager {
   private onUpdate(rawDelta: number) {
     const state = useGameStore.getState();
     if (!this.scene || state.isPaused || state.phase !== 'playing' || document.hidden) return;
-    this.updateWorldVisibility();
+    this.updateWorldVisibility(Math.min(100,rawDelta));
     this.updateConstructionArt();
 
     // Skip frames after tab return to let WebGL context stabilise
@@ -2476,7 +2439,9 @@ export class GameManager {
 
     // Placement preview — blocks movement while active
     const pm = useGameStore.getState().placementMode;
+    this.loot.hide(!!pm || state.isAwakening);
     if (pm) {
+      this.approach=undefined;
       this.updatePlacementPreview(pm.recipeId);
       return; // no movement/interaction while placing
     }
@@ -2549,6 +2514,8 @@ export class GameManager {
       const sight = this.getSightRadius(elapsed);
       if (tick || state.isAwakening && !awakening) this.markExplored(x, y, sight);
       this.updateFog(x, y, sight);
+      const finds = awakening ? [] : [...this.visibleResources.filter(looseItem), ...(world?.droppedItems ?? [])];
+      this.loot.update(this.scene.cameras.main,finds,this.playerPx/TS,this.playerPy/TS,sight,this.approach?.find.id ?? '');
     }
   }
 
@@ -3535,7 +3502,7 @@ export class GameManager {
     this.isSprinting = false;
     const ui = useGameStore.getState();
     if (ui.craftingOpen || ui.techbaumOpen || ui.showSleepMenu || ui.campfireModalId || ui.storageBoxId ||
-        ui.palmShelterModalId || useJournalStore.getState().isOpen) { this.isMoving = false; return; }
+        ui.palmShelterModalId || useJournalStore.getState().isOpen) { this.approach=undefined; this.isMoving = false; return; }
     if (!this.keys) return;
     const { player, movePlayer, setDirection, updateStats } = usePlayerStore.getState();
     const worldState = useWorldStore.getState();
@@ -3582,6 +3549,27 @@ export class GameManager {
     if (this.keys.W.isDown || this.keys.UP.isDown) vy = -1;
     else if (this.keys.S.isDown || this.keys.DOWN.isDown) vy = 1;
 
+    if(vx || vy || ui.gatherMenuOpen || ui.pickupMenuOpen || this.keyPressed.space || this.keyPressed.e || this.keyPressed.f) this.approach=undefined;
+    let limit=SPEED*delta/1000;
+    if(this.approach){
+      const {find,points}=this.approach;
+      const x=this.playerPx+TS/2, y=this.playerPy+TS/2;
+      if(Math.hypot(x/TS-find.x-.5,y/TS-find.y-.5)<=.98 &&
+          worldState.world?.tileMap[player.y][player.x].elevation===worldState.world?.tileMap[find.y][find.x].elevation){
+        this.approach=undefined;
+        this.isMoving=false;
+        this.takeLoot(find);
+        return;
+      }
+      while(points.length && Math.hypot(points[0].x-x,points[0].y-y)<.2)points.shift();
+      if(!points.length || this.approach.stuck>350){
+        this.approach=undefined;
+        this.spawnFloatingText('Weg versperrt',player.x,player.y);
+      }else{
+        vx=points[0].x-x;vy=points[0].y-y;
+        limit=Math.min(limit,Math.hypot(vx,vy));
+      }
+    }
     this.isMoving = vx !== 0 || vy !== 0;
     if (!this.isMoving) return;
 
@@ -3592,10 +3580,9 @@ export class GameManager {
 
     const previousPx = this.playerPx, previousPy = this.playerPy;
 
-    // Normalize diagonal
-    if (vx !== 0 && vy !== 0) { vx *= 0.707; vy *= 0.707; }
-    vx *= SPEED * delta / 1000;
-    vy *= SPEED * delta / 1000;
+    const step=limit/Math.hypot(vx,vy);
+    vx *= step;
+    vy *= step;
 
     const next = this.collision.move({ x:previousPx + TS/2, y:previousPy + TS/2 }, vx, vy);
     this.playerPx = next.x - TS/2;
@@ -3610,6 +3597,7 @@ export class GameManager {
 
     // A footfall per half-cycle at both walking and sprinting speeds.
     const distMoved = Math.hypot(this.playerPx - previousPx, this.playerPy - previousPy);
+    if(this.approach)this.approach.stuck=distMoved<.01?this.approach.stuck+delta:0;
     this.distanceMoved = distMoved;
     this.isMoving = distMoved > 0.01;
     this.isSprinting = this.isMoving && isSprinting;
@@ -4025,7 +4013,12 @@ export class GameManager {
     })();
 
     const currentStamina = usePlayerStore.getState().player.stats.stamina ?? 0;
-    if (currentStamina < cost.stamina) return;
+    if (!cost) return;
+    const count = action==='pickup' ? Math.min(resource.quantity,Math.floor(currentStamina/cost.stamina)) : 1;
+    if (currentStamina < cost.stamina) {
+      if(action==='pickup')this.spawnFloatingText('Zu erschöpft',player.x,player.y);
+      return;
+    }
 
     // iron_ore still requires a pickaxe
     if (resource.type === 'iron_ore' && !anyPick) return;
@@ -4048,8 +4041,8 @@ export class GameManager {
       }
     }
 
-    const timeCost    = cost.time;
-    const staminaCost = cost.stamina;
+    const timeCost    = cost.time * count;
+    const staminaCost = cost.stamina * count;
 
     // Hard tool gates
     if ((resource.type === 'large_tree' || resource.type === 'banyan_tree') && !anyAxe) {
@@ -4184,8 +4177,7 @@ export class GameManager {
                    : resource.type === 'cacao_tree'         ? 'food'
                    : resource.type;
 
-    // Always 1 per click
-    const amount = Math.min(1, resource.quantity);
+    const amount = Math.min(count, resource.quantity);
     if (addToInventory(giveType, amount)) {
       if (resource.type !== 'spring') worldState.harvestResource(resource.id, amount);
 
@@ -4217,7 +4209,8 @@ export class GameManager {
       // Award gather skill XP
       const mining = ['stone', 'iron_ore', 'obsidian', 'granite'].includes(resource.type);
       const chopping = action !== 'coconut' && ['wood','large_tree','palm_tree','bamboo','banyan_tree'].includes(resource.type);
-      this.sounds.play(mining ? 'stone' : chopping ? 'axe' : 'gather');
+      if(action==='pickup')this.sounds.pickup(giveType);
+      else this.sounds.play(mining ? 'stone' : chopping ? 'axe' : 'gather');
       this.gatherPoseUntil = (this.scene?.time.now ?? 0) + GATHER_POSE_MS;
       const gatherGrant = GATHER_SKILL_XP[giveType] ?? GATHER_SKILL_XP[resource.type];
       if (gatherGrant) {
@@ -4239,9 +4232,9 @@ export class GameManager {
           ? `+${amount} Baumharz 🫙`
           : action === 'sticks'
             ? `+${amount} Äste 🌿`
-            : `+${amount} ${giveType}`;
+            : `+${amount} ${lootName(giveType)}`;
       this.spawnFloatingText(label, player.x, player.y);
-    }
+    } else if(action==='pickup') this.spawnFloatingText('Rucksack voll',player.x,player.y);
   }
 
   // ── Interact with structure (E key) ──────────────────────────────
@@ -4407,6 +4400,42 @@ export class GameManager {
 
   // ── Mouse hover ───────────────────────────────────────────────────
 
+  private loot: IslandLoot;
+  private approach?: {find: Find; points: {x:number;y:number}[]; stuck:number};
+
+  private chooseLoot(find:Find){
+    const ui=useGameStore.getState();
+    if(ui.isPaused || ui.isAwakening || ui.placementMode || ui.craftingOpen || ui.techbaumOpen) return;
+    if(ui.gatherMenuOpen)ui.closeGatherMenu();
+    if(ui.pickupMenuOpen)ui.closePickupMenu();
+    const points=this.collision.approach({x:this.playerPx+TS/2,y:this.playerPy+TS/2}, find);
+    this.approach=points ? {find,points,stuck:0} : undefined;
+    if (!points) this.spawnFloatingText('Kein freier Weg',find.x,find.y);
+  }
+
+  private takeLoot(find:Find){
+    const store=useWorldStore.getState();
+    const world=store.world;
+    if(!world)return;
+    const {player,addToInventory}=usePlayerStore.getState();
+    if(Math.hypot(this.playerPx/TS-find.x,this.playerPy/TS-find.y)>1 ||
+       world.tileMap[player.y][player.x].elevation!==world.tileMap[find.y][find.x].elevation) return;
+    if ('type' in find){
+      const res=world.resources.find(r=>r.id===find.id);
+      if(res && looseItem(res))this.executeGather(res,player,addToInventory,store,'pickup');
+    } else {
+      const drop=world.droppedItems.find(d=>d.id===find.id);
+      if(!drop)return;
+      if(!addToInventory(drop.resourceId,drop.quantity,itemCondition(drop))){
+        this.spawnFloatingText('Rucksack voll',player.x,player.y);return;
+      }
+      store.pickupDroppedItem(drop.id);
+      this.sounds.pickup(drop.resourceId);
+      this.spawnFloatingText('+'+drop.quantity+' '+lootName(drop.resourceId),player.x,player.y);
+      this.gatherPoseUntil=(this.scene?.time.now ?? 0)+GATHER_POSE_MS;
+    }
+  }
+
   private updateHover() {
     if (!this.scene) return;
     const pointer = this.scene.input.activePointer;
@@ -4418,7 +4447,7 @@ export class GameManager {
     const ty = Math.floor(wy / TS);
 
     const res = this.visibleResources.find(r => r.x === tx && r.y === ty && r.quantity > 0 && r.type !== 'grass_tuft') ?? null;
-    useGameStore.getState().setHoveredResource(res);
+    useGameStore.getState().setHoveredResource(res && looseItem(res) ? null : res);
   }
 
   // ── Floating text popup ───────────────────────────────────────────
@@ -4439,6 +4468,8 @@ export class GameManager {
   }
 
   destroy() {
+    this.canopy.clean(true);
+    this.loot.destroy();
     this.resizeObserver.disconnect();
     useIntroClock.setState({ ms: 0 });
     useCraftingStore.getState().cancel();
@@ -4945,26 +4976,14 @@ export class GameManager {
   }
 
   private drawParrot(p: typeof this.parrots[0]) {
-    const g = p.g; g.clear();
-    const f = p.facingLeft ? -1 : 1;
-    const flying = p.state === 'fly';
-    const wingY = flying ? Math.sin(Date.now() / 80) * 6 : 0;
-    // shadow (only when flying low)
-    // body
-    g.fillStyle(0x1a8a1a); g.fillEllipse(0, 0, 12, 8);
-    // wing
-    g.fillStyle(flying ? 0x22bb22 : 0x157815);
-    g.fillEllipse(-f * 4, wingY - 2, 14, 5);
-    // tail
-    g.fillStyle(0xff4400); g.fillEllipse(-f * 8, 3, 8, 4);
-    // head
-    g.fillStyle(0xff2200); g.fillCircle(f * 6, -3, 5);
-    // beak
-    g.fillStyle(0xffcc00); g.fillTriangle(f*10, -3, f*13, -1, f*10, -1);
-    // eye
-    g.fillStyle(0xffffff); g.fillCircle(f * 7, -4, 1.5);
-    g.fillStyle(0x000000); g.fillCircle(f * 7, -4, 0.8);
-    g.setPosition(p.px, p.py);
+    const rest=p.state==='perch';
+    const pulse=p.arcT*7;
+    const flap=p.arcT<.38 || p.arcT>.78;
+    const frame=rest ? 48+Math.floor(this.scene!.time.now/320)%8
+      : 24+(flap?Math.floor(pulse*24)%24:0);
+    const heading=rest?0:Math.atan2(p.arcEndY-p.arcStartY-Math.cos(p.arcT*Math.PI)*160,Math.abs(p.arcEndX-p.arcStartX));
+    p.g.setDepth(320_200);
+    bird(p.g,p.px,p.py,frame,(p.facingLeft?-1:1)*(heading-.25),48+Math.sin(p.arcT*Math.PI)*100,rest,p.facingLeft);
   }
 
   private updateParrots(delta: number) {
@@ -4973,20 +4992,19 @@ export class GameManager {
     const ppx = player.x * TS + TS / 2, ppy = player.y * TS + TS / 2;
     const FLEE_R = 4 * TS;
     const resources = useWorldStore.getState().world?.resources ?? [];
-    const treeTiles = resources.filter((r: any) => r.type === 'large_tree' || r.type === 'banyan_tree');
-
     for (const p of this.parrots) {
       const dist = Math.hypot(ppx - p.px, ppy - p.py);
       if (dist < FLEE_R && p.state === 'perch') {
         p.state = 'fly'; p.arcT = 0;
         p.arcStartX = p.px; p.arcStartY = p.py;
         // Pick a distant tree to land on
-        const far = treeTiles.filter((t: any) => Math.hypot(t.x * TS - ppx, t.y * TS - ppy) > 8 * TS);
+        const far = resources.filter(t => (t.type==='large_tree' || t.type==='banyan_tree' || t.type==='wood' || t.type==='palm_tree') && t.quantity>0 &&
+          Math.hypot(t.x*TS-ppx,t.y*TS-ppy)>6*TS && Math.hypot(t.x*TS-p.px,t.y*TS-p.py)<15*TS);
         const dest = far.length ? far[Math.floor(Math.random() * far.length)] : { x: p.px / TS + 15, y: p.py / TS + 5 };
         p.arcEndX = (dest as any).x * TS + TS / 2 + (Math.random() - 0.5) * TS;
         p.arcEndY = (dest as any).y * TS - TS * 1.5;
         p.facingLeft = p.arcEndX < p.px;
-        p.stateTimer = 2500;
+        p.stateTimer = Math.max(1750, Math.hypot(p.arcEndX-p.px,p.arcEndY-p.py)*6);
       }
       if (p.state === 'fly') {
         p.arcT += delta / p.stateTimer;
@@ -5007,9 +5025,8 @@ export class GameManager {
         }
       }
       const inView = this.isInViewport(p.px, p.py, 5 * TS);
-      p.g.setVisible(inView);
+      showActor(p.g,inView);
       if (inView) {
-        p.g.setDepth(Math.floor(p.py / TS) * 1000 + 500);
         this.drawParrot(p);
       }
     }
@@ -5042,24 +5059,14 @@ export class GameManager {
   }
 
   private drawSeagull(sg: typeof this.seagulls[0]) {
-    const g = sg.g; g.clear();
-    const wingFlap = Math.sin(Date.now() / 200 + sg.orbitAngle) * 5;
-    // body
-    g.fillStyle(0xffffff, 0.95); g.fillEllipse(0, 0, 14, 6);
-    // wings
-    g.fillStyle(0xe8e8e8);
-    g.fillEllipse(-11, wingFlap, 12, 4);
-    g.fillEllipse(11, wingFlap, 12, 4);
-    // head
-    g.fillStyle(0xffffff); g.fillCircle(8, -2, 4);
-    g.fillStyle(0xffcc00); g.fillTriangle(11, -2, 14, -1, 11, 0);
-    // wing tips dark
-    g.fillStyle(0x222222);
-    g.fillEllipse(-16, wingFlap, 4, 3);
-    g.fillEllipse(16, wingFlap, 4, 3);
-    const px = sg.orbitCx + Math.cos(sg.orbitAngle) * sg.orbitRadius;
-    const py = sg.orbitCy + Math.sin(sg.orbitAngle) * sg.orbitRadius * 0.4 - 3 * TS;
-    g.setPosition(px, py);
+    const a=sg.orbitAngle;
+    const px=sg.orbitCx+Math.cos(a)*sg.orbitRadius;
+    const py=sg.orbitCy+Math.sin(a)*sg.orbitRadius*.4-3*TS;
+    const heading=Math.atan2(.4*Math.cos(a)*sg.orbitSpeed,-Math.sin(a)*sg.orbitSpeed);
+    const cycle=(this.scene!.time.now/490+sg.orbitCx*.01)%9;
+    const frame=cycle<3 ? Math.floor(cycle*24)%24 : 0;
+    sg.g.setDepth(320_300);
+    bird(sg.g,px,py,frame,heading-.29,3*TS);
   }
 
   private updateSeagulls(delta: number) {
@@ -5077,7 +5084,7 @@ export class GameManager {
       const d = Math.hypot(ppx - sx, ppy - sy);
       if (d < nearestDist) nearestDist = d;
       const inView = this.isInViewport(sx, sy, 8 * TS);
-      sg.g.setVisible(inView);
+      showActor(sg.g,inView);
       if (inView) this.drawSeagull(sg);
     }
 

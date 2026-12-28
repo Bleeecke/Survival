@@ -8,6 +8,7 @@ const WALK = 'island-walk';
 const sprites = new WeakMap<Graphics, Phaser.GameObjects.Image>();
 
 export function preloadActors(scene: Phaser.Scene) {
+  scene.load.spritesheet('island-birds', '/island/actors/birds.webp', {frameWidth:160,frameHeight:160});
   scene.load.spritesheet(WALK, '/island/actors/castaway.webp', { frameWidth: 112, frameHeight: 168 });
   scene.load.spritesheet(KEY, '/island/actors/islanders.webp', { frameWidth: 160, frameHeight: 160 });
 }
@@ -33,6 +34,7 @@ function actor(g: Graphics, frame: number, x: number, y: number, size: number, f
 export function showActor(g: Graphics, visible: boolean) {
   g.setVisible(visible);
   sprites.get(g)?.setVisible(visible);
+  if(!visible)shadows.get(g)?.setVisible(false);
 }
 
 function contactShadow(g: Graphics, x: number, y: number, width: number) {
@@ -73,6 +75,23 @@ export function drawCastaway(g: Graphics, x: number, y: number, pose: {
     g.lineStyle(2, 0xd5b26d).lineBetween(x + side * 9, y - 9 - lift, x + side * 9, y - 1 - lift);
   }
   return true;
+}
+
+const shadows=new WeakMap<Graphics, Phaser.GameObjects.Image>();
+export function bird(g:Graphics, x:number, y:number, frame:number, angle:number, height:number, perched=false, flip=false) {
+  const size=perched?62:frame>=24?49:53;
+  const sprite=actor(g,frame,x,y,size,flip,'island-birds');
+  if(!sprite)return;
+  sprite.setRotation(angle);
+  let shade=shadows.get(g);
+  if(!shade){
+    const instance=g.scene.add.image(x,y,'island-birds',frame).setTint(0x17130e).setDepth(1.7);
+    shadows.set(g,instance);
+    g.once('destroy',()=>instance.destroy());
+    shade=instance;
+  }
+  shade.setVisible(!perched && g.visible).setFrame(frame).setPosition(x+height*.31,y+height)
+    .setDisplaySize(size*.84,size*.53).setRotation(angle).setFlipX(flip).setAlpha(Math.max(.09,.27-height*.0013));
 }
 
 interface Animal {

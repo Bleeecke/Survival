@@ -645,3 +645,52 @@ test('fruit and berry clusters stay attached as stock falls, and bare palms keep
   assert.ok(harvestArt('palm_tree',1,3).fronds>harvestArt('palm_tree',1,1).fronds);
   assert.equal(harvestArt('palm_tree',1,0).fronds,0);
 });
+
+test('pickup paths walk round a hut and reject a separated shore', () => {
+  const {collision,world}=testGround([],[{type:'palm_shelter',x:3,y:4,width:3}]);
+  const start={x:144,y:240},target={x:4,y:2};
+  const route=collision.approach(start,target);
+  assert.ok(route && route.length>1);
+  let p=start;
+  for (const q of route) {
+    p=collision.move(p,q.x-p.x,q.y-p.y);
+    assert.ok(Math.hypot(p.x-q.x,p.y-q.y)<.2);
+  }
+  assert.ok(Math.hypot(p.x-144,p.y-80)<=32);
+  for(const tile of world.tileMap[3])tile.walkable=false;
+  assert.equal(collision.approach(start,target),null);
+  assert.deepEqual(collision.approach({x:144,y:89},target),[]);
+});
+
+test('pickup markers exclude standing trees and depleted materials, and identify broken items',()=>{
+  const {looseItem,lootColor}=require('../src/services/phaser/IslandLoot.ts');
+  assert.equal(looseItem({type:'palm_tree',quantity:1}),false);
+  assert.equal(looseItem({type:'sticks',quantity:0}),false);
+  assert.equal(looseItem({type:'flint',quantity:1}),true);
+  assert.notEqual(lootColor({resourceId:'stone_axe',durability:0}),lootColor({resourceId:'stone_axe',durability:3}));
+});
+
+test('canopy checks leaf pixels, fades for 250 ms and restores the original texture',()=>{
+  const {Canopy}=require('../src/services/phaser/Canopy.ts');
+  const canopy=new Canopy();
+  const data=new Uint8ClampedArray(100*160*4);
+  const art={width:100,height:160,getContext:()=>({getImageData:()=>({data})})};
+  const source={key:'original',getSourceImage:()=>art};
+  const noop=()=>{};
+  const ctx={clearRect:noop,drawImage:noop,save:noop,beginPath:noop,rect:noop,clip:noop,translate:noop,scale:noop,
+    createRadialGradient:()=>({addColorStop:noop}),fillRect:noop,restore:noop};
+  let removed=false;
+  const temp={key:'temp',context:ctx,refresh:noop,manager:{remove:()=>{removed=true}}};
+  const tree={x:100,y:140,displayHeight:160,displayWidth:100,originX:.5,originY:1,scaleX:1,
+    scene:{textures:{createCanvas:()=>temp}},texture:source,setTexture(key){this.texture=key==='temp'?temp:source}};
+  canopy.reveal(tree,100,60,125);
+  assert.equal(tree.texture,source);
+  data.fill(255);
+  canopy.reveal(tree,100,60,125);
+  assert.equal(ctx.globalAlpha,.16);
+  canopy.reveal(tree,100,60,125);
+  assert.equal(ctx.globalAlpha,.32);
+  canopy.reveal(tree,100,120,250);
+  assert.equal(tree.texture,source);
+  assert.ok(removed);
+});

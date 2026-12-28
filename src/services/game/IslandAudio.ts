@@ -77,6 +77,11 @@ export class IslandAudio {
   }
 
   // The effects atlas has three takes per action, 600 ms per take.
+  pickup(id:string) {
+    this.play(/stone|flint|pebbles|iron|obsidian|shell/.test(id) ? 'stone'
+      : /sticks|wood|coconut|plank/.test(id) ? 'hammer' : 'gather');
+  }
+
   play(action: Action, sprint = false) {
     if (!this.output || !this.actions) return;
     const ctx = this.output.context;

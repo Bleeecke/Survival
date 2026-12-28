@@ -59,6 +59,37 @@ export class GroundCollision {
     }
   }
 
+  // Search only on click. Prefer a straight approach and use the exact same
+  // collision solver as walking for each edge of a detour.
+  approach(start:Point, tile:Point): Point[] | null {
+    const end={x:(tile.x+.5)*size,y:(tile.y+.5)*size};
+    const near=(p:Point)=>Math.hypot(end.x-p.x,end.y-p.y)<=size*.98 &&
+      this.tiles[Math.floor(p.y/size)]?.[Math.floor(p.x/size)]?.elevation===this.tiles[tile.y]?.[tile.x]?.elevation;
+    if(near(start))return [];
+    const reaches=(p:Point,q:Point)=>{
+      const actual=this.move(p,q.x-p.x,q.y-p.y);
+      return Math.hypot(actual.x-q.x,actual.y-q.y)<.2;
+    };
+    if(reaches(start,end))return [end];
+    const queue=[{p:start,steps:[] as Point[]}];
+    const seen=new Set<string>();
+    for(let i=0;i<queue.length && i<550;i++){
+      const {p,steps}=queue[i];
+      for(const [dx,dy] of [[1,0],[0,1],[-1,0],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1],[0,0]]){
+        const x=Math.floor(p.x/size)+dx,y=Math.floor(p.y/size)+dy;
+        const key=x+','+y;
+        if(seen.has(key) || !this.tiles[y]?.[x]?.walkable)continue;
+        const q={x:(x+.5)*size,y:(y+.5)*size};
+        if(!reaches(p,q))continue;
+        const route=[...steps,q];
+        if(near(q))return route;
+        seen.add(key);
+        queue.push({p:q,steps:route});
+      }
+    }
+    return null;
+  }
+
   move(start: Point, dx: number, dy: number): Point {
     let {x,y}=start;
     const steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)/2));
