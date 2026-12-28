@@ -1,8 +1,9 @@
 import { createNewGame, saveCurrent } from '../../services/saves/saveManager';
+import { useJournalStore } from '../../store/journalStore';
 import { useCraftingStore } from '../../store/craftingStore';
 import { useNotificationStore } from '../../store/notificationStore';
 import SaveSlotsModal from './SaveSlotsModal';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { useWorldStore } from '../../store/worldStore';
@@ -32,7 +33,7 @@ export default function MainMenu() {
   const resetTutorial   = useTutorialStore(s => s.resetTutorial);
   const hasSave         = !!useWorldStore(s => s.world);
 
-  const handleNewGame = async () => {
+  const handleNewGame = async (camp = false) => {
     if (creating) return;
     setCreating(true);
     let world;
@@ -40,7 +41,7 @@ export default function MainMenu() {
       const text = islandSeed.trim();
       if (text && !/^\d+$/.test(text)) throw new Error('Bitte einen nichtnegativen ganzzahligen Seed eingeben oder das Feld leer lassen.');
       const seed = text ? Number(text) : Math.floor(Math.random() * 1_000_000);
-      world = new WorldGenerator().generate(seed, islandSettings);
+      world = camp ? (await import('../../services/phaser/beachCamp')).beachCamp() : new WorldGenerator().generate(seed, islandSettings);
       setGenerationError('');
     } catch (error) {
       setGenerationError(error instanceof Error ? error.message : 'Die Insel konnte nicht erstellt werden.');
@@ -48,7 +49,7 @@ export default function MainMenu() {
       return;
     }
     try {
-      await createNewGame(saveName, () => {
+      await createNewGame(camp ? 'Strandlager' : saveName, () => {
         resetGame();
         useCraftingStore.setState({ job: null, failures: {}, message: '' });
         resetPlayer();
@@ -59,7 +60,14 @@ export default function MainMenu() {
         initializeWorld(world);
         usePlayerStore.getState().movePlayer(world.spawnX, world.spawnY);
         const skipIntro = useGameStore.getState().devMode;
-        useGameStore.getState().setIsNewGame(!skipIntro);
+        useGameStore.getState().setIsNewGame(!skipIntro && !camp);
+        if (camp) {
+          useTutorialStore.getState().skipTutorial();
+          usePlayerStore.getState().setDirection('up');
+          // Existing camp knowledge is loaded silently like a restored island.
+          useJournalStore.setState({ discoveryProgress: null });
+          for (const id of ['sticks', 'palm_leaf', 'flint', 'pebbles']) usePlayerStore.getState().addToInventory(id, 3);
+        }
       });
       useNotificationStore.setState({ discoveryNotices: [] });
       setPhase('playing');
@@ -67,6 +75,14 @@ export default function MainMenu() {
       setGenerationError(error instanceof Error ? error.message : 'Spielstand konnte nicht erstellt werden.');
     } finally { setCreating(false); }
   };
+
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current || !new URLSearchParams(location.search).has('lager')) return;
+    started.current = true;
+    history.replaceState(null, '', location.pathname);
+    void handleNewGame(true);
+  }, []);
 
   const handleLoadGame = () => {
     useGameStore.getState().setIsNewGame(false);
@@ -123,7 +139,7 @@ export default function MainMenu() {
           </label>
           <button
             disabled={creating || !saveName.trim()}
-            onClick={handleNewGame}
+            onClick={() => handleNewGame()}
             className="w-56 py-3 bg-green-700 hover:bg-green-600 text-white font-bold rounded-xl transition-colors text-lg"
           >
             {creating ? 'Wird erstellt ...' : 'Neues Spiel'}

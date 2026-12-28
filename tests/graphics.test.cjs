@@ -126,7 +126,7 @@ test('leaf bedding stays below the player from north, south and on the same tile
   const cls = ast.statements.find(ts.isClassDeclaration);
   const methods = cls.members.filter(m => ['createStructureObject', 'objectDepth'].includes(m.name?.getText(ast))).map(m => m.getText(ast));
   const js = ts.transpileModule(`class Preview { ${methods.join('\n')} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const preview = new Function('TS', `${js}; return new Preview();`)(32);
+  const preview = new Function('TS', 'paintStructure', `${js}; return new Preview();`)(32, () => false);
   Object.assign(preview, {
     scene: { add: { graphics: () => ({ setDepth(depth) { this.depth = depth; }, setData() {} }) } },
     structureObjects: new Map(), drawStructure() {},
@@ -492,4 +492,32 @@ test('awakening reveals the beach continuously and completes in the gameplay pos
     prev = frame;
   }
   assert.deepEqual(prev, { cover: 0, blur: 0, closeup: 0, rise: 1, first: 0, second: 0, vignette: 0 });
+});
+
+test('beach camp uses ordinary walkable tiles and unoccupied building footprints', () => {
+  const { beachCamp } = require('../src/services/phaser/beachCamp.ts');
+  const w = beachCamp();
+  assert.ok(w.tileMap[w.spawnY][w.spawnX].walkable);
+  const occupied = new Set(w.resources.map(r => [r.x, r.y].join(',')));
+  occupied.add([w.spawnX, w.spawnY].join(','));
+  for (const s of w.structures) for (let dx=0; dx<(s.width ?? 1); dx++) {
+    const key = [s.x+dx, s.y].join(',');
+    assert.ok(w.tileMap[s.y][s.x+dx].walkable);
+    assert.ok(!occupied.has(key));
+    occupied.add(key);
+  }
+  assert.ok(w.structures.some(s => s.type === 'campfire' && s.fuel > 0));
+});
+
+test('rendered camp art follows depth and cleans up its sprite on removal', () => {
+  const { paintStructure } = require('../src/services/phaser/IslandCamp.ts');
+  let remove, removed = false;
+  const sprite = { setOrigin(){return this}, setScale(){return this}, setDepth(d){ this.depth=d; return this }, destroy(){removed=true} };
+  const g = { depth:101, fillStyle(){}, fillEllipse(){}, once(event, fn){assert.equal(event,'destroy');remove=fn},
+    scene:{textures:{exists:()=>true,get:()=>({has:()=>true})},add:{image:()=>sprite}} };
+  assert.equal(paintStructure(g,'palm_shelter',10,20),true);
+  assert.ok(sprite.depth > g.depth && sprite.depth < g.depth+1);
+  remove();
+  assert.ok(removed);
+  assert.equal(paintStructure(g,'water_container',10,20),false);
 });

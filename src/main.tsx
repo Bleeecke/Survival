@@ -4,17 +4,17 @@ import './index.css'
 import { playStudioIntro } from './studioIntro'
 
 async function start() {
-  const intro = playStudioIntro()
+  const intro = new URLSearchParams(location.search).has('lager') ? null : playStudioIntro()
   const app = import('./App.tsx')
   try {
-    const [{ default: App }] = await Promise.all([app, intro.finished])
+    const [{ default: App }] = await Promise.all([app, intro?.finished])
     createRoot(document.getElementById('root')!).render(
       <StrictMode>
         <App />
       </StrictMode>,
     )
   } catch (error) {
-    intro.finish()
+    intro?.finish()
     const root = document.getElementById('root')
     if (root) root.textContent = `Spiel konnte nicht gestartet werden: ${String(error)}`
   }

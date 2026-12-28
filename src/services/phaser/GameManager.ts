@@ -1,6 +1,10 @@
 import { Howler, Howl } from 'howler';
 import { musicManager } from '../MusicManager';
 import { Surf } from './Surf';
+import { preloadTerrain } from './IslandSurface';
+import { drawBeachAnimal, drawCastaway, drawWildBoar, preloadActors, showActor } from './IslandActors';
+import { floraTexture, preloadFlora } from './IslandFlora';
+import { paintStructure } from './IslandCamp';
 import { awakeningFrame, INTRO_MS, useIntroClock } from '../game/awakening';
 import { randomRainDuration, nextRainTime } from '../../utils/rain';
 import { buildTrails, drawTrails, type TrailSegment } from './TrailArt';
@@ -180,10 +184,10 @@ export class GameManager {
   // Microsleep (Sekundenschlaf): flash to black every ~8s
   private microsleepTimer  = 0;
   private readonly MICROSLEEP_INTERVAL = 8000;
-  private jungleTreeObjects: Phaser.GameObjects.Graphics[] = [];
+  private jungleTreeObjects: (Phaser.GameObjects.Graphics | Phaser.GameObjects.Image)[] = [];
   private jungleCanopyTiles = new Set<string>();
   private jungleCanopyCoveredTiles = new Set<string>(); // tiles under canopy (rain protection + shadow)
-  private jungleCanopyMeta = new Map<string, { tx: number; ty: number; seed: number; stripped: boolean; g: Phaser.GameObjects.Graphics }>();
+  private jungleCanopyMeta = new Map<string, { tx: number; ty: number; seed: number; stripped: boolean; g: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image }>();
   private vineTreeByResourceId = new Map<string, string>();
   private canopyShadowGraphics: Phaser.GameObjects.Graphics | null = null;
 
@@ -268,7 +272,13 @@ export class GameManager {
       fps: { smoothStep: false },
       physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
       scene: {
-        preload: () => {},
+        preload(this: Phaser.Scene) {
+          this.load.image('island-camp', '/island/camp.webp');
+          this.load.spritesheet('island-dock', '/island/dock.webp', { frameWidth:160, frameHeight:160 });
+          preloadTerrain(this);
+          preloadFlora(this);
+          preloadActors(this);
+        },
         create: () => this.onCreate(),
         update: (_t, delta) => this.onUpdate(delta),
       },
@@ -295,6 +305,19 @@ export class GameManager {
     this.exploredTiles = Array.from({ length: WORLD_CONFIG.height }, () =>
       new Array(WORLD_CONFIG.width).fill(false)
     );
+
+    // Camera setup
+    const cam = this.scene.cameras.main;
+    cam.setBounds(0, 0, WORLD_CONFIG.width * TS, WORLD_CONFIG.height * TS);
+    cam.setZoom(Math.max(1.35, Math.min(4, cam.width/535, cam.height/295)));
+    this.scene.input.on('wheel', (ptr: Phaser.Input.Pointer, _objects: unknown[], _dx: number, dy: number) => {
+      if (useGameStore.getState().isPaused || !dy) return;
+      cam.setZoom(Phaser.Math.Clamp(cam.zoom * (dy < 0 ? 1.15 : 1/1.15), 1, 5));
+      this.lastTileViewTx = -1;
+      this.scene?.events.once('postrender', () => aim(ptr));
+    });
+    cam.setLerp(0.1, 0.1);
+    cam.centerOn(player.x * TS + TS / 2, player.y * TS + TS / 2);
 
     this.tileGraphics = this.scene.add.graphics().setDepth(0);
     this.renderTiles(world);
@@ -326,7 +349,7 @@ export class GameManager {
       .setScrollFactor(0).setDepth(600_001)
       .setBlendMode(Phaser.BlendModes.ADD);
     // Fire animation graphics: drawn in world space, depth just above structures
-    this.fireGraphics  = this.scene.add.graphics().setDepth(500);
+    this.fireGraphics  = this.scene.add.graphics().setDepth(400_000);
     this.warmthGraphics = this.scene.add.graphics().setDepth(1);
 
     // Shipwreck — drawn once in world space, depth below player
@@ -364,17 +387,18 @@ export class GameManager {
     this.initRainDrops();
 
     // Mouse move: track world position for placement preview + weapon aim
-    this.scene.input.on('pointermove', (ptr: Phaser.Input.Pointer) => {
-      const wx = ptr.x + this.scene!.cameras.main.worldView.x;
-      const wy = ptr.y + this.scene!.cameras.main.worldView.y;
+    const aim = (ptr: Phaser.Input.Pointer) => {
+      const {x: wx, y: wy} = this.scene!.cameras.main.getWorldPoint(ptr.x, ptr.y);
       this.mouseWorldX    = wx;
       this.mouseWorldY    = wy;
       this.placementTileX = Math.floor(wx / TS);
       this.placementTileY = Math.floor(wy / TS);
-    });
+    };
+    this.scene.input.on('pointermove', aim);
 
     // Click: placement confirm OR weapon use
-    this.scene.input.on('pointerdown', (_ptr: Phaser.Input.Pointer) => {
+    this.scene.input.on('pointerdown', (ptr: Phaser.Input.Pointer) => {
+      aim(ptr);
       const pm = useGameStore.getState().placementMode;
       if (pm) {
         this.confirmPlacement(pm.recipeId, this.placementTileX, this.placementTileY);
@@ -401,16 +425,11 @@ export class GameManager {
     this.playerPx = player.x * TS;
     this.playerPy = player.y * TS;
 
-    // Camera setup
-    const cam = this.scene.cameras.main;
-    cam.setBounds(0, 0, WORLD_CONFIG.width * TS, WORLD_CONFIG.height * TS);
-    cam.setLerp(0.1, 0.1);
-    cam.centerOn(this.playerPx + TS / 2, this.playerPy + TS / 2);
-
     // Spawn crabs and turtles on beach tiles
     this.spawnCrabs(world);
     this.spawnTurtles(world);
     this.spawnBoars(world);
+    if (world.seed === 2026 && world.structures.some(s => s.id === 'strand-feuer')) this.placeCampAnimals();
     this.spawnLizards(world);
     this.spawnParrots(world);
     this.spawnSeagulls(world);
@@ -515,15 +534,16 @@ export class GameManager {
     const ty1 = Math.min(world.height - 1, Math.ceil((cam.worldView.y + cam.worldView.height) / TS) + 2);
 
     g.clear();
+    const textured = this.surf.surface.render(this.scene, world.tileMap, TS, tx0, ty0, tx1, ty1);
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
-        this.drawTile(g, world.tileMap[ty][tx].type, tx, ty);
+        if (!textured) this.drawTile(g, world.tileMap[ty][tx].type, tx, ty);
         if (this.grassTuftSet.has(tx + ty * WORLD_CONFIG.width)) {
           this.drawResource(g, 'grass_tuft', tx, ty, 1, 1);
         }
       }
     }
-    this.renderTileBlendingViewport(g, world, tx0, ty0, tx1, ty1);
+    if (!textured) this.renderTileBlendingViewport(g, world, tx0, ty0, tx1, ty1);
     drawTrails(g, this.trails, tx0, ty0, tx1, ty1, TS);
     this.renderCliffFaces(g, world, tx0, ty0, tx1, ty1);
 
@@ -573,14 +593,23 @@ export class GameManager {
     if (!this.scene) return;
     // grass_tuft is drawn inline during tile rendering — no persistent Phaser object needed
     if (res.type === 'grass_tuft') return;
-    const texture = SpriteFactory.texture(this.scene, res.type, artHash(res.x, res.y) % 3, res.quantity);
+    const seed = artHash(res.x, res.y);
+    const art = floraTexture(this.scene, res.type, seed, res.type === 'fern' ? 0 : res.quantity, res.maxQuantity);
+    const depthTy = (res.type === 'large_tree' || res.type === 'banyan_tree') ? res.y + 1 : res.y;
+    if (art) {
+      const sprite = this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4, art.key)
+        .setOrigin(art.originX, art.originY).setScale(art.scale).setDepth(this.objectDepth(res.x, depthTy));
+      this.resourceQuantities.set(res.id, res.quantity);
+      this.resourceObjects.set(res.id, sprite);
+      return;
+    }
+    const texture = SpriteFactory.texture(this.scene, res.type, seed % 3, res.quantity);
     const layout = SpriteFactory.layout(res.type);
     const g = texture
       ? this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4, texture).setOrigin(0.5, layout.base / layout.height)
       : this.scene.add.graphics();
     // Keep small ground resources proportional; inventory SVGs retain their full size.
     if (texture && (res.type === 'flint' || res.type === 'coconut')) g.setScale(0.7);
-    const depthTy = (res.type === 'large_tree' || res.type === 'banyan_tree') ? res.y + 1 : res.y;
     g.setDepth(this.objectDepth(res.x, depthTy));
     if (g instanceof Phaser.GameObjects.Graphics) {
       this.drawResource(g, res.type, res.x, res.y, res.quantity, res.maxQuantity);
@@ -594,7 +623,10 @@ export class GameManager {
     const g = this.scene.add.graphics();
     // A leaf bed lies on the terrain, below characters on every adjacent row.
     g.setDepth(s.type === 'sleeping_spot' ? 1.5 : this.objectDepth(s.x, s.y));
-    this.drawStructure(g, s.type, s.x, s.y, s.fuel, s.width);
+    const width = s.width ?? (s.type === 'palm_shelter' ? 2 : 1);
+    if (!paintStructure(g, s.type, (s.x + width/2)*TS, (s.y+1)*TS)) {
+      this.drawStructure(g, s.type, s.x, s.y, s.fuel, s.width);
+    }
     g.setData('buildType', s.type);
     this.structureObjects.set(s.id, g);
   }
@@ -631,7 +663,10 @@ export class GameManager {
         }
       }
 
-      const g = this.scene.add.graphics();
+      const art = floraTexture(this.scene, 'vine_tree', seed, 1, 1);
+      const g = art
+        ? this.scene.add.image(tx * TS + TS / 2, ty * TS + TS - 2, art.key).setOrigin(art.originX, art.originY).setScale(art.scale)
+        : this.scene.add.graphics();
       g.setDepth(this.objectDepth(tx, ty) + 1);
       this.drawJungleCanopyTree(g, tx, ty, seed, false);
       this.jungleTreeObjects.push(g);
@@ -659,7 +694,12 @@ export class GameManager {
     }
   }
 
-  private drawJungleCanopyTree(g: Phaser.GameObjects.Graphics, tx: number, ty: number, seed: number, stripped: boolean) {
+  private drawJungleCanopyTree(g: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image, tx: number, ty: number, seed: number, stripped: boolean) {
+    if ('setTexture' in g) {
+      const art = floraTexture(g.scene, 'vine_tree', seed, stripped ? 0 : 1, 1);
+      if (art) g.setTexture(art.key).setOrigin(art.originX, art.originY);
+      return;
+    }
     const cx = tx * TS + TS / 2, base = ty * TS + TS - 2;
     drawTreeArt(g, 'vine_tree', cx, base, seed % 3, 1);
     if (!stripped) {
@@ -686,7 +726,7 @@ export class GameManager {
       const mapped = this.jungleCanopyMeta.get(mappedKey);
       if (mapped && !mapped.stripped) {
         mapped.stripped = true;
-        mapped.g.clear();
+        if ('clear' in mapped.g) mapped.g.clear();
         this.drawJungleCanopyTree(mapped.g, mapped.tx, mapped.ty, mapped.seed, true);
         return;
       }
@@ -706,7 +746,7 @@ export class GameManager {
     const meta = this.jungleCanopyMeta.get(bestKey);
     if (!meta) return;
     meta.stripped = true;
-    meta.g.clear();
+    if ('clear' in meta.g) meta.g.clear();
     this.drawJungleCanopyTree(meta.g, meta.tx, meta.ty, meta.seed, true);
   }
 
@@ -727,8 +767,13 @@ export class GameManager {
         if (prev !== res.quantity) {
           const g = this.resourceObjects.get(res.id)!;
           if (g instanceof Phaser.GameObjects.Image && this.scene) {
-            const texture = SpriteFactory.texture(this.scene, res.type, artHash(res.x, res.y) % 3, res.quantity);
-            if (texture) g.setTexture(texture);
+            const seed = artHash(res.x, res.y);
+            const art = floraTexture(this.scene, res.type, seed, res.quantity, res.maxQuantity);
+            if (art) g.setTexture(art.key).setOrigin(art.originX, art.originY);
+            else {
+              const texture = SpriteFactory.texture(this.scene, res.type, seed % 3, res.quantity);
+              if (texture) g.setTexture(texture);
+            }
           } else if (g instanceof Phaser.GameObjects.Graphics) {
             g.clear();
             this.drawResource(g, res.type, res.x, res.y, res.quantity, res.maxQuantity);
@@ -1902,14 +1947,15 @@ export class GameManager {
 
     g.setDepth(Math.floor(this.playerPy / TS) * 1000 + 3);
     g.clear();
-    drawPlayerArt(g, cx, cy, {
-      direction: waking ? 'down' : direction,
+    const pose = {
+      direction: waking ? 'down' as const : direction,
       motion: this.playerMotion,
       time: now,
       gather,
       carry: carrying,
       rise: waking ? this.awakeningPose : 1,
-    });
+    };
+    if (!drawCastaway(g, cx, cy, pose)) drawPlayerArt(g, cx, cy, pose);
     this.scene.cameras.main.centerOn(cx, cy);
   }
 
@@ -2146,6 +2192,8 @@ export class GameManager {
 
   // ── Day/Night overlay ─────────────────────────────────────────────
 
+  private flames = new Map<string, Phaser.GameObjects.Image>();
+
   private updateFire() {
     const fg = this.fireGraphics;
     if (!fg || !this.scene) return;
@@ -2154,6 +2202,13 @@ export class GameManager {
     const campfires = useWorldStore.getState().world?.structures.filter(
       s => s.type === 'campfire'
     ) ?? [];
+
+    for (const [id, flame] of this.flames) {
+      if (!campfires.some(cf => cf.id === id && (cf.fuel ?? 0) > 0)) {
+        flame.destroy();
+        this.flames.delete(id);
+      }
+    }
 
     // Warmth glow circles — drawn at depth 1, behind all objects
     const wg = this.warmthGraphics;
@@ -2179,7 +2234,7 @@ export class GameManager {
 
     for (const cf of campfires) {
       const wx = cf.x * TS + TS / 2;
-      const wy = cf.y * TS + TS - 6;
+      const wy = cf.y * TS + TS - 10;
 
       // Cull off-screen
       const sx = wx - cam.scrollX;
@@ -2194,26 +2249,14 @@ export class GameManager {
         const f2 = Math.sin(t / 200 + cf.y * 2) * 0.5 + 0.5;   // slow sway
         const f3 = Math.sin(t / 80  + cf.x * 3) * 0.5 + 0.5;   // very fast
 
-        // Outer flame (orange)
-        const h1 = 14 + 5 * f1;
-        const w1 = 7  + 2 * f2;
-        fg.fillStyle(0xff6600, 0.85);
-        fg.fillEllipse(wx - 2 + f2 * 3, wy - h1 / 2, w1, h1);
-        fg.fillEllipse(wx + 3 - f1 * 3, wy - h1 / 2 + 2, w1 - 2, h1 - 3);
-
-        // Mid flame (bright orange)
-        const h2 = 10 + 4 * f2;
-        fg.fillStyle(0xff9900, 0.90);
-        fg.fillEllipse(wx + f3 * 2 - 1, wy - h2 / 2 - 2, 6, h2);
-
-        // Inner flame (yellow)
-        const h3 = 7 + 3 * f3;
-        fg.fillStyle(0xffdd00, 0.95);
-        fg.fillEllipse(wx + f1 * 2 - 1, wy - h3 / 2 - 4, 4, h3);
-
-        // Hot core (white-yellow)
-        fg.fillStyle(0xfff5aa, 0.8);
-        fg.fillEllipse(wx, wy - 8, 3, 5 + f1 * 2);
+        let flame = this.flames.get(cf.id);
+        if (!flame) {
+          flame = this.scene.add.image(wx, wy, 'island-dock', 6).setOrigin(.5, .94);
+          this.flames.set(cf.id, flame);
+        }
+        flame.setFrame(6 + Math.floor(t/125 + cf.x)%3).setPosition(wx, wy)
+          .setDepth(this.objectDepth(cf.x, cf.y)+.2)
+          .setDisplaySize(16+4*f1, 21+5*f2+2*f3).setAngle((f1-.5)*12);
 
         // Sparks — 4 particles at different phases
         for (let i = 0; i < 4; i++) {
@@ -2407,16 +2450,34 @@ export class GameManager {
   private updateWorldVisibility() {
     const world = useWorldStore.getState().world;
     if (!this.scene || !world) return;
+    const hour = (useGameStore.getState().elapsedTime % DAY_DURATION_MS) / DAY_DURATION_MS * 24;
+    const revealPlayer = (sprite: Phaser.GameObjects.Image) => {
+      // Fade a foreground crown only where it would hide the walking character.
+      const dy = sprite.y - this.playerPy - TS / 2;
+      const dx = this.playerPx + TS / 2 - sprite.x;
+      const behind = dy > TS / 2 && dy < sprite.displayHeight
+        && dx > -sprite.displayWidth * sprite.originX
+        && dx < sprite.displayWidth * (1 - sprite.originX) - sprite.displayHeight * 0.4;
+      sprite.setAlpha(behind ? 0.32 : 1);
+    };
     // Graphics replay their geometry even offscreen; include overhanging crowns and shadows.
     const margin = 8 * TS;
     for (const resource of world.resources) {
       const treeMargin = resource.type === 'large_tree' || resource.type === 'banyan_tree' ? 11 * TS : margin;
-      this.resourceObjects.get(resource.id)?.setVisible(
-        this.isInViewport(resource.x * TS, resource.y * TS, treeMargin)
-      );
+      const object = this.resourceObjects.get(resource.id);
+      if (!object) continue;
+      object.setVisible(this.isInViewport(resource.x * TS, resource.y * TS, treeMargin));
+      if (!object.visible || !(object instanceof Phaser.GameObjects.Image)) continue;
+      if (object.displayHeight > 70) revealPlayer(object);
+      if (resource.type === 'fern') {
+        const dew = hour >= 7 && hour < 9 && !this.dewHarvestedFerns.has(`${resource.x},${resource.y}`);
+        const art = floraTexture(this.scene, 'fern', artHash(resource.x, resource.y), Number(dew), 1);
+        if (art && object.texture.key !== art.key) object.setTexture(art.key).setOrigin(art.originX, art.originY);
+      }
     }
     for (const meta of this.jungleCanopyMeta.values()) {
       meta.g.setVisible(this.isInViewport(meta.tx * TS, meta.ty * TS, margin));
+      if (meta.g.visible && meta.g instanceof Phaser.GameObjects.Image) revealPlayer(meta.g);
     }
   }
 
@@ -2652,8 +2713,8 @@ export class GameManager {
       if (drop.x > W + 10) drop.x -= W + 20;
 
       // Skip drops that fall under jungle canopy
-      const worldX = drop.x + cam.worldView.x;
-      const worldY = drop.y + cam.worldView.y;
+      const worldX = drop.x + cam.scrollX;
+      const worldY = drop.y + cam.scrollY;
       const tileKey = `${Math.floor(worldX / TS)},${Math.floor(worldY / TS)}`;
       if (this.jungleCanopyCoveredTiles.has(tileKey)) continue;
 
@@ -2930,6 +2991,7 @@ export class GameManager {
             boar.state = 'dead';
             boar.deadAt = Date.now();
             boar.g.clear();
+            if (drawWildBoar(boar)) continue;
             const g = boar.g;
             g.fillStyle(0x000000, 0.25); g.fillEllipse(boar.px, boar.py + 10, 36, 8);
             g.fillStyle(0x5a2008);       g.fillEllipse(boar.px, boar.py + 4, 34, 14);
@@ -3015,9 +3077,31 @@ export class GameManager {
     }
   }
 
+  private placeCampAnimals() {
+    const place = (a: (typeof this.crabs | typeof this.boars | typeof this.turtles)[number], x: number, y: number) => {
+      a.px = a.targetPx = (x + 0.5) * TS;
+      a.py = a.targetPy = (y + 0.5) * TS;
+      a.facingLeft = x > 81;
+      a.g.setDepth(y * 1000 + 2);
+    };
+    if (this.crabs.length) {
+      place(this.crabs[0], 78, 210);
+      this.drawCrab(this.crabs[0]);
+    }
+    if (this.turtles.length) {
+      place(this.turtles[0], 80, 210);
+      this.drawTurtle(this.turtles[0]);
+    }
+    if (this.boars.length) {
+      place(this.boars[0], 87, 206);
+      this.drawBoar(this.boars[0]);
+    }
+  }
+
   private drawTurtle(turtle: typeof this.turtles[0]) {
     const g = turtle.g;
     g.clear();
+    if (drawBeachAnimal(turtle, 'turtle')) return;
     const x = 0, y = 0;
     const hiding = turtle.state === 'hiding';
 
@@ -3132,7 +3216,7 @@ export class GameManager {
       }
 
       const tInView = this.isInViewport(turtle.px, turtle.py);
-      turtle.g.setVisible(tInView);
+      showActor(turtle.g, tInView);
       if (tInView) {
         turtle.g.setDepth(Math.floor(turtle.py / TS) * 1000 + 2);
         this.drawTurtle(turtle);
@@ -3178,6 +3262,7 @@ export class GameManager {
   private drawCrab(crab: typeof this.crabs[0]) {
     const g = crab.g;
     g.clear();
+    if (drawBeachAnimal(crab, 'crab')) return;
     const x = 0, y = 0;
     const flip = crab.facingLeft ? -1 : 1;
 
@@ -3315,7 +3400,7 @@ export class GameManager {
 
       // ── Redraw ─────────────────────────────────────────
       const cInView = this.isInViewport(crab.px, crab.py);
-      crab.g.setVisible(cInView);
+      showActor(crab.g, cInView);
       if (cInView) {
         crab.g.setDepth(Math.floor(crab.py / TS) * 1000 + 2);
         this.drawCrab(crab);
@@ -4385,8 +4470,7 @@ export class GameManager {
     const world = useWorldStore.getState().world;
     if (!world) return;
 
-    const wx = pointer.worldX;
-    const wy = pointer.worldY;
+    const {x: wx, y: wy} = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
     const tx = Math.floor(wx / TS);
     const ty = Math.floor(wy / TS);
 
@@ -4460,11 +4544,15 @@ export class GameManager {
     this.fogGraphics = null;
     this.dayNightRect = null;
     this.lightGraphics = null;
+    this.flames.clear();
     this.fireGraphics = null;
     this.constructionGraphics = null;
     this.constructionArtKey = "";
     this.warmthGraphics = null;
     this.jungleTreeObjects = [];
+    this.turtles = [];
+    this.boars = [];
+    this.crabs = [];
     this.lizards.forEach(a => a.g.destroy()); this.lizards = [];
     this.parrots.forEach(a => a.g.destroy()); this.parrots = [];
     this.seagulls.forEach(a => a.g.destroy()); this.seagulls = [];
@@ -4522,6 +4610,7 @@ export class GameManager {
   private drawBoar(boar: typeof this.boars[0]) {
     const g = boar.g;
     g.clear();
+    if (drawWildBoar(boar)) return;
     if (boar.state === 'dead') return;
 
     const x = 0, y = 0;
@@ -4693,6 +4782,7 @@ export class GameManager {
           boar.state = 'dead';
           boar.deadAt = now;
           boar.g.clear();
+          if (drawWildBoar(boar)) continue;
           const g = boar.g;
           g.fillStyle(0x000000, 0.25);
           g.fillEllipse(boar.px, boar.py + 10, 36, 8);
@@ -4818,7 +4908,8 @@ export class GameManager {
       }
 
       boar.g.setDepth(Math.floor(boar.py / TS) * 1000 + 2);
-      if (this.isInViewport(boar.px, boar.py)) this.drawBoar(boar);
+      showActor(boar.g, this.isInViewport(boar.px, boar.py));
+      if (boar.g.visible) this.drawBoar(boar);
     }
   }
 
@@ -5138,7 +5229,7 @@ export class GameManager {
     g.fillEllipse(wingOpen * 5, 3, wingOpen * 6, 5);
     // body
     g.fillStyle(0x222222); g.fillEllipse(0, 0, 2.5, 9);
-    g.setPosition(bf.px, bf.py);
+    g.setPosition(bf.px, bf.py).setScale(0.35);
   }
 
   private updateButterflies(delta: number) {

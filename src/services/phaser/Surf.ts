@@ -2,11 +2,13 @@ import type Phaser from 'phaser';
 import type { Tile } from '../../types/world';
 import { artHash, isLowShore } from './TerrainArt';
 import { musicManager } from '../MusicManager';
+import { IslandSurface } from './IslandSurface';
 
 const adjacent = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 
 /** A single swell drives shoreline foam and the filtered surf noise. */
 export class Surf {
+  readonly surface = new IslandSurface();
   private time = 0;
   private nextFrame = 0;
   private noise?: AudioBufferSourceNode;
@@ -20,6 +22,7 @@ export class Surf {
     g.clear();
     const t = this.time / 1000;
     const phase = t * 1.18 + Math.sin(t * 0.51) * 0.65;
+    const textured = this.surface.drawFoam(g, phase);
     let distance = 12;
     for (let y = py - 12; y <= py + 12; y++) {
       for (let x = px - 12; x <= px + 12; x++) {
@@ -35,6 +38,7 @@ export class Surf {
           g.fillEllipse(u, v, 3 + light * 7, 1.4);
           g.fillEllipse(u - 3, v + 3, 4, 1);
         }
+        if (textured) continue;
         for (const [dx, dy] of adjacent) {
           if (!isLowShore(tile, tiles[y + dy]?.[x + dx])) continue;
           const cx = (x + 0.5 + dx * 0.5) * size;
