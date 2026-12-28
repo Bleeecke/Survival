@@ -333,7 +333,7 @@ export default function InventoryPanel() {
 
   return (
     <div className="p-4">
-      <h3 className="text-base font-bold text-white mb-2">Inventar</h3>
+      <h3 className="island-heading mb-3"><ResourceIcon id="inventory" size={40} /> Inventar</h3>
 
       {/* Weight bar */}
       <div className="mb-3">
@@ -368,10 +368,10 @@ export default function InventoryPanel() {
             return (
               <div
                 key={item.id}
-                className="bg-slate-700 rounded-lg px-3 py-2 flex items-center gap-2"
+                className="pack-item rounded-lg px-2 py-2 flex items-center gap-2"
               >
-                <span className="text-lg w-6 text-center select-none">
-                  <ResourceIcon id={item.resourceId} fallback={ITEM_ICON[item.resourceId]} />
+                <span className="item-socket">
+                  <ResourceIcon id={item.resourceId} size={33} fallback={ITEM_ICON[item.resourceId]} />
                 </span>
 
                 {/* Name + description */}

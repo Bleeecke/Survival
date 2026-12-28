@@ -1,3 +1,4 @@
+import ResourceIcon from './ResourceIcon';
 import { useState } from 'react';
 import { useJournalStore } from '../../store/journalStore';
 import DiscoveryCard from './DiscoveryCard';
@@ -36,7 +37,7 @@ export default function JournalModal() {
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3 border-b border-slate-700">
           <div className="flex items-center gap-3">
-            <span className="text-xl">📖</span>
+            <ResourceIcon id="journal" size={43} />
             <div className="flex gap-1">
               <TabButton active={tab === 'insights'} onClick={() => setTab('insights')}>
                 Eingebungen

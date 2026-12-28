@@ -1,3 +1,4 @@
+import ResourceIcon from '../game/ResourceIcon';
 import { useEffect, useCallback, useState } from 'react';
 import GameCanvas from '../game/GameCanvas';
 import GameHUD from '../game/GameHUD';
@@ -135,9 +136,11 @@ export default function GameScreen() {
     const onKey = (e: KeyboardEvent) => {
       // Avoid key-repeat toggles (notably "C" opening and immediately closing modals)
       if (e.repeat) return;
+      if (e.key !== 'Escape' && e.target instanceof HTMLElement && e.target.matches('input,textarea,select')) return;
       if (e.key.toLowerCase() === 'i' && !isPaused) setInventory(v => !v);
 
       if (e.key === 'Escape') {
+        if (useJournalStore.getState().isOpen) { useJournalStore.getState().closeJournal(); return; }
         if (useGameStore.getState().placementMode) { useGameStore.getState().exitPlacementMode(); return; }
         if (useGameStore.getState().palmShelterModalId) { useGameStore.getState().closePalmShelterModal(); return; }
         if (useGameStore.getState().pickupMenuOpen) { useGameStore.getState().closePickupMenu(); return; }
@@ -241,14 +244,14 @@ export default function GameScreen() {
 
       {/* Right Sidebar */}
       <JournalModal />
-      <div inert={isAwakening} className={`${inventory ? "flex" : "hidden"} w-80 bg-slate-800 border-l border-slate-700 flex-col overflow-hidden ${isAwakening ? "invisible" : "hud-reveal"}`}>
+      <div inert={isAwakening} className={`${inventory ? "flex" : "hidden"} pack-window w-80 bg-slate-800 border-l border-slate-700 flex-col overflow-hidden ${isAwakening ? "invisible" : "hud-reveal"}`}>
         {/* Crafting + Menu buttons */}
         <div className="px-3 pt-3 pb-2 border-b border-slate-700 flex gap-2">
           <button
             onClick={() => setTechbaumOpen(true)}
             className="flex-1 py-1.5 bg-amber-700 hover:bg-amber-600 text-white font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
           >
-            <span>📊</span>
+            <ResourceIcon id="stone_axe" size={22} />
             <span>Techbaum</span>
             <span className="text-amber-300 font-normal">(T)</span>
           </button>
@@ -257,9 +260,10 @@ export default function GameScreen() {
             className="flex-1 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
             title="Pause (Esc)"
           >
-            <span>⏸</span>
+            <ResourceIcon id="compass" size={22} />
             <span>Menü</span>
           </button>
+          <button type="button" aria-label="Inventar schließen" onClick={()=>setInventory(false)} className="px-2 rounded-lg text-amber-100">✕</button>
         </div>
 
         {/* Tutorial panel */}

@@ -1,3 +1,4 @@
+import ResourceIcon from './ResourceIcon';
 import { usePlayerStore } from '../../store/playerStore';
 import type { EquipSlot } from '../../types';
 import { TOOL_MAX_DURABILITY } from '../../data/toolDurability';
@@ -90,7 +91,7 @@ function SlotBox({
         }`}
       >
         {item ? (
-          <span>{ITEM_ICON[item.resourceId] ?? '?'}</span>
+          <ResourceIcon id={item.resourceId} fallback={ITEM_ICON[item.resourceId]} />
         ) : (
           <span className="text-slate-600 text-xs">{locked ? '🔒' : '—'}</span>
         )}
@@ -124,7 +125,7 @@ export default function CharacterPanel() {
 
   return (
     <div className="bg-slate-800/90 border border-slate-700 rounded-xl p-2.5 w-36 select-none backdrop-blur-sm">
-      <div className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider mb-2 text-center">Ausrüstung</div>
+      <div className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider mb-2 text-center"><ResourceIcon id="equipment" size={23} /> Ausrüstung</div>
 
       {/* Head */}
       <div className="flex justify-center mb-1.5">

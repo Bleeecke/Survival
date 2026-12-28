@@ -1,3 +1,4 @@
+import ResourceIcon from '../game/ResourceIcon';
 import { saveCurrent, copyCurrent, exportSlot } from '../../services/saves/saveManager';
 import { useSaveStore } from '../../store/saveStore';
 import { useState } from 'react';
@@ -47,10 +48,10 @@ export default function PauseMenu() {
   return (
     <div className="absolute inset-0 flex items-center justify-center z-50"
          style={{ background: 'rgba(0,0,0,0.72)', backdropFilter: 'blur(2px)' }}>
-      <div className="bg-slate-800 border border-slate-600 rounded-2xl shadow-2xl w-80 max-h-[90vh] overflow-y-auto">
+      <div className="pause-window bg-slate-800 border border-slate-600 rounded-2xl shadow-2xl w-80 max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="bg-slate-900 px-6 py-5 text-center border-b border-slate-700">
-          <div className="text-3xl mb-1">⏸</div>
+          <ResourceIcon id="compass" size={60} />
           <h2 className="text-2xl font-bold text-white tracking-wide">Pause</h2>
           <p className="text-slate-400 text-xs mt-1">{activeName ?? 'Aktueller Spielstand'}</p>
         </div>

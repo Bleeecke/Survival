@@ -29,6 +29,11 @@ const TOOL_LABELS: Record<string, string> = {
   stone_axe: 'Steinaxt', stone_pickaxe: 'Steinspitzhacke', any_axe: 'Eine Axt',
 };
 
+const CATEGORY_ART: Record<BuildCategory,string> = {
+  survival:'inventory', fire:'torch', shelter:'palm_shelter', storage:'storage_box', water:'water',
+  food:'cooked_fish_meal', workstation:'build', hunting:'stone_spear', medicine:'herbal_remedy',
+};
+
 const CATEGORY_ORDER: BuildCategory[] = [
   'survival', 'fire', 'shelter', 'storage', 'water', 'food', 'workstation', 'hunting', 'medicine',
 ];
@@ -88,7 +93,7 @@ export default function BuildBar() {
           {/* Panel header */}
           <div className="flex items-center justify-between px-4 py-2 border-b border-slate-700">
             <span className="text-white font-bold text-sm flex items-center gap-2">
-              <span>{BUILD_CATEGORY_LABELS[openCategory].icon}</span>
+              <span><ResourceIcon id={CATEGORY_ART[openCategory]} size={30} /></span>
               <span>{BUILD_CATEGORY_LABELS[openCategory].label}</span>
             </span>
             <button
@@ -140,7 +145,7 @@ export default function BuildBar() {
                   : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border border-transparent'
               }`}
             >
-              <span className="text-xl leading-none">{icon}</span>
+              <ResourceIcon id={CATEGORY_ART[cat]} size={31} fallback={icon} />
               <span className="text-[10px] mt-0.5 font-semibold leading-tight whitespace-nowrap">{label}</span>
               {buildableCount > 0 && (
                 <span className="absolute -top-1 -right-1 bg-green-600 text-white text-[9px] font-bold rounded-full w-4 h-4 flex items-center justify-center">
