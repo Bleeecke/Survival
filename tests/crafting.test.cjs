@@ -526,3 +526,15 @@ test('all skill outcome probabilities sum to one and mastery eliminates basic fa
   }
   assert.equal(outcomeChances(10).failure, 0);
 });
+
+test('the fourth quick slot accepts legacy three-slot equipment without losing the stack',()=>{
+  player.setState(s=>({player:{...s.player,equipment:{...s.player.equipment,belt:[null,null,null]}}}));
+  add('water',3);
+  assert.ok(player.getState().equip('belt3','water'));
+  assert.equal(player.getState().player.inventory.items[0].quantity,2);
+  player.getState().unequip('belt3');
+  assert.equal(player.getState().player.inventory.items[0].quantity,3);
+  assert.ok(player.getState().equip('belt3','water'));
+  assert.equal(player.getState().useBeltSlot(3),'water');
+  assert.equal(player.getState().useBeltSlot(3),null);
+});

@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import type { InventoryItem } from '../../types/player';
+import { dragType, grid, moveCell, equipDrop } from './PackActions';
 import { RESOURCE_ICONS as ITEM_ICON } from '../../data/resourceIcons';
 import ResourceIcon from './ResourceIcon';
 import { itemCondition } from '../../services/game/inventory';
@@ -291,12 +294,11 @@ const PASSIVE_DESC: Record<string, string> = {
   fiber: 'Material', vine: 'Material', mushroom: 'Nahrung – roh nutzbar',
 };
 
-export default function InventoryPanel() {
+export default function InventoryPanel({close}:{close:()=>void}) {
   const inventory      = usePlayerStore(s => s.player.inventory);
   const equipment      = usePlayerStore(s => s.player.equipment);
   const stats          = usePlayerStore(s => s.player.stats);
   const updateStats    = usePlayerStore(s => s.updateStats);
-  const removeResource = usePlayerStore(s => s.removeResource);
   const equip          = usePlayerStore(s => s.equip);
 
   const elapsedTime = useGameStore(s => s.elapsedTime);
@@ -322,139 +324,77 @@ export default function InventoryPanel() {
     'boar_meat', 'cooked_boar',
   ]);
 
-  function useItem(resourceId: string) {
+  function useItem(item:InventoryItem) {
+    const {resourceId} = item;
     const def = USABLE[resourceId];
     if (!def) return;
     if (FOOD_IDS.has(resourceId) && stats.hunger <= 0) return; // satt
     const newStats = def.effect(stats);
     updateStats(newStats);
-    removeResource(resourceId, 1);
+    usePlayerStore.getState().removeFromInventory(inventory.items.indexOf(item), 1);
   }
 
-  return (
-    <div className="p-4">
-      <h3 className="island-heading mb-3"><ResourceIcon id="inventory" size={40} /> Inventar</h3>
-
-      {/* Weight bar */}
-      <div className="mb-3">
-        <div className="flex justify-between text-xs mb-1">
-          <span className={weightWarn ? 'text-orange-400 font-semibold' : 'text-slate-400'}>
-            Tragelast
-          </span>
-          <span className={weightFull ? 'text-red-400 font-bold' : weightWarn ? 'text-orange-400' : 'text-slate-500'}>
-            {currentWeight.toFixed(1)} / {MAX_CARRY_KG} kg
-            {weightFull && ' – Voll!'}
-          </span>
-        </div>
-        <div className="w-full bg-slate-700 rounded-full h-2 overflow-hidden">
-          <div
-            className={`h-full rounded-full transition-all duration-300 ${
-              weightFull ? 'bg-red-500' : weightWarn ? 'bg-orange-500' : 'bg-amber-500'
-            }`}
-            style={{ width: `${weightPct}%` }}
-          />
-        </div>
-      </div>
-
-      {inventory.items.length === 0 ? (
-        <p className="text-slate-500 text-sm text-center py-6">Mit der Leertaste sammelst du Gegenstände in deiner Nähe.</p>
-      ) : (
-        <div className="space-y-1.5">
-          {inventory.items.map(item => {
-            const usable = USABLE[item.resourceId];
-            const passive = PASSIVE_DESC[item.resourceId];
-            const name = (ITEM_NAMES[item.resourceId] ?? item.resourceId.replace(/_/g, ' ')) + (item.quality ? ` - ${QUALITY_LABELS[item.quality]}` : '') + (item.durability !== undefined ? ` (${item.durability}/${item.maxDurability})` : '');
-
-            return (
-              <div
-                key={item.id}
-                className="pack-item rounded-lg px-2 py-2 flex items-center gap-2"
-              >
-                <span className="item-socket">
-                  <ResourceIcon id={item.resourceId} size={33} fallback={ITEM_ICON[item.resourceId]} />
-                </span>
-
-                {/* Name + description */}
-                <div className="flex-1 min-w-0">
-                  <div className="text-white text-sm font-medium capitalize">{name}</div>
-                  {usable && (
-                    <div className="text-slate-400 text-xs">{usable.tooltip}</div>
-                  )}
-                  {passive && !usable && (
-                    <div className="text-slate-500 text-xs">{passive}</div>
-                  )}
-                  {/* Freshness bar for perishable items */}
-                  {item.addedAt !== undefined && (() => {
-                    const spoilTime = FOOD_SPOIL_TIME[item.resourceId];
-                    if (!spoilTime) return null;
-                    const age = elapsedTime - item.addedAt;
-                    const freshPct = Math.max(0, 1 - age / spoilTime);
-                    const color = freshPct > 0.6 ? 'bg-green-500' : freshPct > 0.25 ? 'bg-yellow-500' : 'bg-red-500';
-                    const label = freshPct > 0.6 ? 'Frisch' : freshPct > 0.25 ? 'Alt' : 'Fast verdorben';
-                    return (
-                      <div className="flex items-center gap-1 mt-0.5">
-                        <div className="flex-1 bg-slate-600 rounded-full overflow-hidden" style={{ height: '3px' }}>
-                          <div className={`h-full rounded-full ${color} transition-all duration-500`} style={{ width: `${freshPct * 100}%` }} />
-                        </div>
-                        <span className={`text-[9px] leading-none ${freshPct > 0.6 ? 'text-green-400' : freshPct > 0.25 ? 'text-yellow-400' : 'text-red-400 animate-pulse'}`}>
-                          {label}
-                        </span>
-                      </div>
-                    );
-                  })()}
-                </div>
-
-                {/* Quantity */}
-                <span className="text-yellow-400 font-bold text-sm">×{item.quantity}</span>
-
-                {/* Use button */}
-                {usable && (
-                  <button
-                    onClick={() => useItem(item.resourceId)}
-                    className={`px-2 py-1 text-xs font-bold rounded-lg text-white transition-colors ${usable.color}`}
-                  >
-                    {usable.label}
-                  </button>
-                )}
-
-                {/* Drop button */}
-                <button
-                  onClick={() => handleDrop(item)}
-                  title="Ablegen"
-                  className="px-2 py-1 text-xs font-bold rounded-lg text-slate-400 hover:text-white bg-slate-600 hover:bg-red-800 transition-colors"
-                >
-                  ↓
-                </button>
-
-                {/* Equip button */}
-                {(() => {
-                  const slot = getDefaultSlot(item.resourceId, equipment);
-                  if (!slot) return null;
-                  const eq = equipment ?? { leftHand: null, rightHand: null, belt: [null, null, null] };
-                  const isEquipped =
-                    slot === 'leftHand'  ? eq.leftHand?.resourceId  === item.resourceId :
-                    slot === 'rightHand' ? eq.rightHand?.resourceId === item.resourceId :
-                    slot.startsWith('belt') ? eq.belt.some(b => b?.resourceId === item.resourceId) :
-                    false;
-                  if (isEquipped) return null;
-                  return (
-                    <button
-                      onClick={() => equip(slot, item.resourceId, item.id)}
-                      className="px-2 py-1 text-xs font-bold rounded-lg text-white bg-violet-700 hover:bg-violet-600 transition-colors"
-                    >
-                      Anlegen
-                    </button>
-                  );
-                })()}
-              </div>
-            );
-          })}
-        </div>
-      )}
-
-      <div className="mt-3 text-xs text-slate-600">
-        {inventory.items.length}/{inventory.maxSlots} Plätze belegt
-      </div>
+  const [selected, select] = useState('');
+  const [hover, setHover] = useState('');
+  const item = inventory.items.find(i=>i.id===selected) ?? inventory.items.find(i=>i.id===hover);
+  const usable = item && USABLE[item.resourceId];
+  const target = item && getDefaultSlot(item.resourceId,equipment);
+  const age = item?.addedAt === undefined ? 0 : (elapsedTime-item.addedAt)/(FOOD_SPOIL_TIME[item.resourceId] || Infinity);
+  function primary(i: InventoryItem) {
+    if (USABLE[i.resourceId]) useItem(i);
+    else {
+      const slot = getDefaultSlot(i.resourceId,equipment);
+      if (slot) equip(slot,i.resourceId,i.id);
+    }
+    select('');
+  }
+  const slots = [['rightHand','Rechte Hand'],['leftHand','Linke Hand'],['feet','Füße'],['head','Kopf'],['chest','Oberkörper'],['legs','Beine']] as const;
+  const name = (id:string)=>ITEM_NAMES[id] ?? id.replaceAll('_',' ');
+  return <section className="island-pack" aria-label="Inventar" onMouseLeave={()=>setHover('')}>
+    <button className="close-pack" onClick={close} aria-label="Inventar schließen">×</button>
+    <h2>Inventar</h2>
+    <div className="gear">
+      {slots.map(([slot,label])=>{
+        const held = equipment[slot];
+        const takeOff = ()=>usePlayerStore.getState().unequip(slot);
+        return <button key={slot} className="socket" aria-label={label}
+          title={label+(held ? ' · '+name(held.resourceId)+' · Abnehmen' : '')}
+          onClick={takeOff} onContextMenu={e=>{e.preventDefault();takeOff()}}
+          onDragOver={e=>e.preventDefault()} onDrop={e=>equipDrop(e,slot)}>
+          {held ? <ResourceIcon id={held.resourceId} size={64}/> : <span className="rose">✧</span>}
+        </button>
+      })}
     </div>
-  );
+    {equipment.rightHand && <div className="hand-tool"><ResourceIcon id={equipment.rightHand.resourceId} size={64}/></div>}
+    <h3>Rucksack</h3>
+    <div className="pack-grid" onMouseLeave={()=>setHover('')}>
+      {grid(inventory.items,inventory.maxSlots).map((i,n)=>
+        <button key={n} className="socket" aria-label={i ? name(i.resourceId)+' ×'+i.quantity : 'Platz '+(n+1)}
+          aria-pressed={!!i && selected===i.id} draggable={!!i}
+          onDragStart={e=>{if(i)e.dataTransfer.setData(dragType,i.id);select('');setHover('')}}
+          onDragOver={e=>e.preventDefault()} onDrop={e=>moveCell(e,n)}
+          onMouseEnter={()=>setHover(i?.id ?? '')} onFocus={()=>setHover(i?.id ?? '')}
+          onClick={()=>select(i && selected!==i.id ? i.id : '')}
+          onContextMenu={e=>{e.preventDefault();if(i)primary(i)}}>
+          {i && <><ResourceIcon id={i.resourceId} size={68} fallback={ITEM_ICON[i.resourceId]} />
+            <small>{i.quantity}</small></>}
+        </button>)}
+    </div>
+    <footer style={{color:weightFull?'#ff785f':weightWarn?'#ffb25d':undefined}}>
+      <span>Traglast</span><span>{currentWeight.toFixed(1).replace('.',',')} / {MAX_CARRY_KG} kg</span>
+      <div><i style={{width:weightPct+'%'}}/></div>
+    </footer>
+    {item && <div className="item-note" style={{pointerEvents:selected?'auto':'none'}}>
+      <strong>{name(item.resourceId)} ×{item.quantity}</strong>
+      <p>{usable?.tooltip ?? PASSIVE_DESC[item.resourceId] ?? 'Material'}</p>
+      {item.quality && <p>{QUALITY_LABELS[item.quality]} · {item.durability}/{item.maxDurability}</p>}
+      {item.addedAt!==undefined && FOOD_SPOIL_TIME[item.resourceId] && <p>{age>.75?'Fast verdorben':age>.4?'Alt':'Frisch'}</p>}
+      {selected ? <div>
+        {usable && <button onClick={()=>{useItem(item);select('')}}>{usable.label}</button>}
+        {target && <button onClick={()=>{equip(target,item.resourceId,item.id);select('')}}>Anlegen</button>}
+        <button onClick={()=>{handleDrop(item);select('')}}>Ablegen</button>
+        <button onClick={()=>select('')}>×</button>
+      </div> : <p>{usable || target ? 'Rechtsklick · '+(usable?.label ?? 'Anlegen') : 'Klick · Aktionen'}</p>}
+    </div>}
+  </section>;
 }

@@ -6,7 +6,7 @@ import type { Player, PlayerStats, Direction, Equipment, EquipSlot } from '../ty
 import { DEFAULT_SKILLS, type SkillId } from '../types/skills';
 import { PERISHABLE_IDS } from '../data/foodDecay';
 import { DEFAULT_KNOWLEDGE, MATERIAL_KNOWLEDGE_GRANTS, type KnowledgeFlag, KNOWLEDGE_INSIGHTS } from '../data/knowledge';
-import type { ItemCondition, EquippedItem } from '../types/player';
+import type { ItemCondition } from '../types/player';
 import type { CraftingMaterial } from '../types/crafting';
 import type { StoredItem } from '../types/world';
 import { exchangeInventory, normalizeCondition } from '../services/game/inventory';
@@ -36,7 +36,7 @@ interface PlayerStore {
   getInventorySpace: () => number;
   equip: (slot: EquipSlot, resourceId: string, itemId?: string) => boolean;
   unequip: (slot: EquipSlot) => void;
-  useBeltSlot: (index: 0 | 1 | 2) => string | null;
+  useBeltSlot: (index: 0 | 1 | 2 | 3) => string | null;
   gainSkillXp: (skillId: SkillId, xp: number) => void;
   damageTool: (resourceId: string, damage: number) => void;
   reset: () => void;
@@ -45,7 +45,7 @@ interface PlayerStore {
 const defaultEquipment: Equipment = {
   head: null, chest: null, legs: null,
   leftHand: null, rightHand: null,
-  belt: [null, null, null],
+  belt: [null, null, null, null],
 };
 
 const defaultPlayer: Player = {
@@ -66,7 +66,7 @@ const defaultPlayer: Player = {
     items: [],
     maxSlots: 20,
   },
-  equipment: { ...defaultEquipment, belt: [null, null, null] },
+  equipment: { ...defaultEquipment, belt: [null, null, null, null] },
   skills: { ...DEFAULT_SKILLS },
 };
 
@@ -212,12 +212,12 @@ export const usePlayerStore = create<PlayerStore>()(
         const selected = state.player.inventory.items.find(i => i.resourceId === resourceId && i.quantity > 0 && (!itemId || i.id === itemId));
         if (!selected) return false;
         const eq = { ...state.player.equipment, belt: [...state.player.equipment.belt] as Equipment['belt'] };
-        const previous = slot.startsWith('belt') ? eq.belt[Number(slot.slice(4)) as 0|1|2] : eq[slot as keyof Omit<Equipment, 'belt'>];
+        const previous = slot.startsWith('belt') ? eq.belt[Number(slot.slice(4)) as 0|1|2|3] : eq[slot as keyof Omit<Equipment, 'belt'>];
         const items = state.player.inventory.items.map(i => i.id === selected.id ? { ...i, quantity: i.quantity - 1 } : i).filter(i => i.quantity > 0);
         const inventory = exchangeInventory({ ...state.player.inventory, items }, [], previous ? [{ resourceId: previous.resourceId, quantity: 1, ...normalizeCondition(previous.resourceId, previous) }] : []);
         if (!inventory) return false;
         const equipped = { resourceId, ...normalizeCondition(resourceId, selected) };
-        if (slot.startsWith('belt')) eq.belt[Number(slot.slice(4)) as 0|1|2] = equipped;
+        if (slot.startsWith('belt')) eq.belt[Number(slot.slice(4)) as 0|1|2|3] = equipped;
         else eq[slot as keyof Omit<Equipment, 'belt'>] = equipped;
         set({ player: { ...state.player, equipment: eq, inventory } });
         return true;
@@ -226,11 +226,11 @@ export const usePlayerStore = create<PlayerStore>()(
       unequip: (slot) => {
         const state = get();
         const eq = { ...state.player.equipment, belt: [...state.player.equipment.belt] as Equipment['belt'] };
-        const item: EquippedItem | null = slot.startsWith('belt') ? eq.belt[Number(slot.slice(4)) as 0|1|2] : eq[slot as keyof Omit<Equipment, 'belt'>];
+        const item = slot.startsWith('belt') ? eq.belt[Number(slot.slice(4)) as 0|1|2|3] : eq[slot as keyof Omit<Equipment, 'belt'>];
         if (!item) return;
         const inventory = exchangeInventory(state.player.inventory, [], [{ resourceId: item.resourceId, quantity: 1, ...normalizeCondition(item.resourceId, item) }]);
         if (!inventory) return;
-        if (slot.startsWith('belt')) eq.belt[Number(slot.slice(4)) as 0|1|2] = null;
+        if (slot.startsWith('belt')) eq.belt[Number(slot.slice(4)) as 0|1|2|3] = null;
         else eq[slot as keyof Omit<Equipment, 'belt'>] = null;
         set({ player: { ...state.player, inventory, equipment: eq } });
       },
@@ -324,7 +324,7 @@ export const usePlayerStore = create<PlayerStore>()(
       },
 
       reset: () => {
-        set({ player: { ...defaultPlayer, stats: { ...defaultPlayer.stats }, inventory: { items: [], maxSlots: 20 }, equipment: { ...defaultEquipment, belt: [null, null, null] }, skills: { ...DEFAULT_SKILLS } }, knownMaterials: [], knowledge: { ...DEFAULT_KNOWLEDGE }, craftCounts: {} });
+        set({ player: { ...defaultPlayer, stats: { ...defaultPlayer.stats }, inventory: { items: [], maxSlots: 20 }, equipment: { ...defaultEquipment, belt: [null, null, null, null] }, skills: { ...DEFAULT_SKILLS } }, knownMaterials: [], knowledge: { ...DEFAULT_KNOWLEDGE }, craftCounts: {} });
         useJournalStore.getState().reset();
       },
     }),

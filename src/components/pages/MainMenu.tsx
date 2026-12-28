@@ -34,7 +34,7 @@ export default function MainMenu() {
   const resetTutorial   = useTutorialStore(s => s.resetTutorial);
   const hasSave         = !!useWorldStore(s => s.world);
 
-  const handleNewGame = async (camp = false, hillside = false, harvest = false) => {
+  const handleNewGame = async (camp = false, hillside = false, harvest = false, pack = false) => {
     if (creating) return;
     setCreating(true);
     let world;
@@ -50,7 +50,7 @@ export default function MainMenu() {
       return;
     }
     try {
-      await createNewGame(hillside ? 'Aufgang' : harvest ? 'Ernte' : camp ? 'Strandlager' : saveName, () => {
+      await createNewGame(hillside ? 'Aufgang' : harvest ? 'Ernte' : pack ? 'Inventar' : camp ? 'Strandlager' : saveName, () => {
         resetGame();
         useCraftingStore.setState({ job: null, failures: {}, message: '' });
         resetPlayer();
@@ -65,10 +65,18 @@ export default function MainMenu() {
         if (camp) {
           useTutorialStore.getState().skipTutorial();
           usePlayerStore.getState().setDirection('up');
+          for (const id of ['sticks', 'palm_leaf', 'flint', 'pebbles']) usePlayerStore.getState().addToInventory(id, 3);
+          if (pack) {
+            const player = usePlayerStore.getState();
+            player.addToInventory('stone_axe',1);
+            player.equip('rightHand','stone_axe');
+            player.addToInventory('water',1);
+            player.equip('belt0','water');
+            for (const id of ['rope','coconut','food','shells']) player.addToInventory(id,id==='coconut'?1:3);
+          }
           if (harvest) usePlayerStore.getState().addToInventory('stone_axe', 1);
           // Existing camp knowledge is loaded silently like a restored island.
           useJournalStore.setState({ discoveryProgress: null });
-          for (const id of ['sticks', 'palm_leaf', 'flint', 'pebbles']) usePlayerStore.getState().addToInventory(id, 3);
         }
       });
       useNotificationStore.setState({ discoveryNotices: [] });
@@ -81,10 +89,10 @@ export default function MainMenu() {
   const started = useRef(false);
   useEffect(() => {
     const query = new URLSearchParams(location.search);
-    if (started.current || !(query.has('lager') || query.has('hang') || query.has('ernte'))) return;
+    if (started.current || !(query.has('lager') || query.has('hang') || query.has('ernte') || query.has('inventar'))) return;
     started.current = true;
-    history.replaceState(null, '', location.pathname);
-    void handleNewGame(true, query.has('hang'), query.has('ernte'));
+    if(!query.has('inventar')) history.replaceState(null, '', location.pathname);
+    void handleNewGame(true, query.has('hang'), query.has('ernte'), query.has('inventar'));
   });
 
   const handleLoadGame = () => {

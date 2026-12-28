@@ -18,15 +18,16 @@ export const EQUIPPABLE: Record<string, EquipSlot[]> = {
   torch:             ['leftHand', 'rightHand'],
   fishing_rod:       ['rightHand', 'leftHand'],
   // Belt (consumables for quick access)
-  water:             ['belt0', 'belt1', 'belt2'],
-  water_container:   ['belt0', 'belt1', 'belt2'],
-  herbal_remedy:     ['belt0', 'belt1', 'belt2'],
-  cooked_food:       ['belt0', 'belt1', 'belt2'],
-  cooked_fish_meal:  ['belt0', 'belt1', 'belt2'],
-  cooked_mushroom:   ['belt0', 'belt1', 'belt2'],
-  exotic_fruit:      ['belt0', 'belt1', 'belt2'],
-  mushroom:          ['belt0', 'belt1', 'belt2'],
-  food:              ['belt0', 'belt1', 'belt2'],
+  water:             ['belt0', 'belt1', 'belt2', 'belt3'],
+  water_container:   ['leftHand', 'rightHand'],
+  herbal_remedy:     ['belt0', 'belt1', 'belt2', 'belt3'],
+  cooked_food:       ['belt0', 'belt1', 'belt2', 'belt3'],
+  cooked_fish_meal:  ['belt0', 'belt1', 'belt2', 'belt3'],
+  cooked_mushroom:   ['belt0', 'belt1', 'belt2', 'belt3'],
+  exotic_fruit:      ['belt0', 'belt1', 'belt2', 'belt3'],
+  mushroom:          ['belt0', 'belt1', 'belt2', 'belt3'],
+  food:              ['belt0', 'belt1', 'belt2', 'belt3'],
+  ...Object.fromEntries(['coconut_water','dew_water','cooked_turtle','cooked_crab','cooked_boar','bandage','fever_tea','antiparasitic','smoked_meat','dried_fish','dried_fruit'].map(id=>[id,['belt0','belt1','belt2','belt3'] as EquipSlot[]])),
 };
 
 // Returns the first free slot from the preference list
@@ -153,7 +154,7 @@ export default function CharacterPanel() {
             <SlotBox
               key={i}
               label=""
-              item={eq.belt[i]}
+              item={eq.belt[i] ?? null}
               slotKey={`belt${i}` as EquipSlot}
               keybind={String(i + 1)}
               onUnequip={unequip}

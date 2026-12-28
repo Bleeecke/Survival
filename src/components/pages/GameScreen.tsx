@@ -1,6 +1,9 @@
-import { useEffect, useCallback, useState } from 'react';
+import ResourceIcon from '../game/ResourceIcon';
+import './IslandPack.css';
+import { QuickSlots } from '../game/PackActions';
+import { Fragment, useEffect, useCallback, useState } from 'react';
 import GameCanvas from '../game/GameCanvas';
-import GameHUD from '../game/GameHUD';
+import { DiseasePanel } from '../game/GameHUD';
 import InventoryPanel from '../game/InventoryPanel';
 import CraftingModal from '../game/CraftingModal';
 import TechbaumModal from '../game/TechbaumModal';
@@ -10,17 +13,13 @@ import CampfireModal from '../game/CampfireModal';
 import PalmShelterModal from '../game/PalmShelterModal';
 import SleepModal from '../game/SleepModal';
 import StorageBoxModal from '../game/StorageBoxModal';
-import CharacterPanel from '../game/CharacterPanel';
 import Awakening from '../game/Awakening';
 import TutorialPanel from '../game/TutorialPanel';
 import ToastStack from '../game/ToastStack';
 import DiscoveryToast from '../game/DiscoveryToast';
-import JournalModal from '../game/JournalModal';
-import SkillsBar from '../game/SkillsBar';
 import StatsOverlay from '../game/StatsOverlay';
 import PauseMenu from './PauseMenu';
 import DevPanel from '../game/DevPanel';
-import HelpPanel from '../game/HelpPanel';
 import PickupMenu from '../game/PickupMenu';
 import { useGameStore } from '../../store/gameStore';
 import { usePlayerStore } from '../../store/playerStore';
@@ -32,12 +31,13 @@ import { USABLE } from '../game/InventoryPanel';
 import { watchDiscoveries } from '../../services/game/discoveryProgress';
 
 export default function GameScreen() {
-  const [inventory, setInventory] = useState(!useTutorialStore.getState().skipped);
+  const [inventory, setInventory] = useState(()=>new URLSearchParams(location.search).has('inventar') || !useTutorialStore.getState().skipped);
+  useEffect(()=>{
+    if(new URLSearchParams(location.search).has('inventar')) history.replaceState(null,'',location.pathname);
+  },[]);
   const [building, setBuilding] = useState(false);
-  const [equipment, setEquipment] = useState(false);
   const [details, setDetails] = useState(false);
   const selected = useGameStore(s => s.constructionSelected);
-  const pending = useJournalStore(s => s.pending.length);
   const stats = usePlayerStore(s => s.player.stats);
   const fatigue         = usePlayerStore(s => s.player.stats.fatigue ?? 0);
   const placementMode   = useGameStore(s => s.placementMode);
@@ -131,6 +131,14 @@ export default function GameScreen() {
     return () => { document.body.style.overflow = 'auto'; };
   }, []);
 
+  const activateQuickSlot = useCallback((index:number)=>{
+    if (isPaused || index<0 || index>3) return;
+    const {stats,equipment} = usePlayerStore.getState().player;
+    const id = equipment.belt[index]?.resourceId;
+    if (!id || !USABLE[id]) return;
+    if (USABLE[id].label==='Essen' && stats.hunger<=0) return;
+    if (activateBeltSlot(index as 0|1|2|3)) updateStats(USABLE[id].effect(stats));
+  },[activateBeltSlot,updateStats,isPaused]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Avoid key-repeat toggles (notably "C" opening and immediately closing modals)
@@ -153,29 +161,11 @@ export default function GameScreen() {
         setTechbaumOpen(!useGameStore.getState().techbaumOpen);
       }
 
-      // Belt quick-use: 1 / 2 / 3
-      const beltIdx = e.key === '1' ? 0 : e.key === '2' ? 1 : e.key === '3' ? 2 : -1;
-      if (beltIdx >= 0 && !isPaused) {
-        const FOOD_IDS = new Set([
-          'food', 'cooked_food', 'cooked_fish_meal', 'mushroom', 'cooked_mushroom',
-          'exotic_fruit', 'turtle_meat', 'cooked_turtle', 'crab_meat', 'cooked_crab',
-        ]);
-        const currentStats = usePlayerStore.getState().player.stats;
-        const peekId = usePlayerStore.getState().player.equipment.belt[beltIdx as 0|1|2]?.resourceId;
-        if (peekId && FOOD_IDS.has(peekId) && currentStats.hunger <= 0) {
-          // satt — nichts tun
-        } else {
-          const resourceId = activateBeltSlot(beltIdx as 0|1|2);
-          if (resourceId) {
-            const def = USABLE[resourceId];
-            if (def) updateStats(def.effect(currentStats));
-          }
-        }
-      }
+      if (/^[1-4]$/.test(e.key)) activateQuickSlot(Number(e.key)-1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [setPaused, isPaused, craftingOpen, closeGatherMenu, setCraftingOpen, setTechbaumOpen, storageBoxId, closeStorageBox, activateBeltSlot, updateStats]);
+  }, [setPaused, isPaused, craftingOpen, closeGatherMenu, setCraftingOpen, setTechbaumOpen, storageBoxId, closeStorageBox, activateQuickSlot]);
 
   return (
     <div className="flex w-full h-screen bg-black relative overflow-hidden">
@@ -193,26 +183,23 @@ export default function GameScreen() {
           {/* Character panel + action buttons – top-left of canvas */}
           <div className="absolute top-3 left-3 z-10 pointer-events-auto flex flex-col items-start gap-1">
             <button type="button" title="Alle Werte" onClick={() => setDetails(!details)}
-              className="bg-[#1b1a12e8] border border-[#dcc79276] shadow-lg rounded-xl px-3 py-2 grid gap-1">
+              className="island-vitals bg-[#1b1a12e8] border border-[#dcc79276] shadow-lg rounded-xl px-3 py-2 grid gap-1">
               {([['❤️',stats.health,'#ff5849'],['💧',100-stats.thirst,'#26c4f6'],['🍗',100-stats.hunger,'#ffbe37'],
-                ...(stats.stamina < 35 ? [['⚡',stats.stamina,'#afdc56']] : [])] as [string,number,string][]).map(([icon,value,color]) =>
+                ...([['⚡',stats.stamina,'#afdc56']])] as [string,number,string][]).map(([icon,value,color]) =>
                 <span key={icon} className="flex items-center gap-2 text-sm leading-4">
                   {icon}<span className="w-[clamp(72px,10vw,160px)] h-2.5 bg-white/15 rounded-full overflow-hidden">
                     <span className="block h-full rounded-full" style={{width: value+'%',background:color}} />
                   </span>
                 </span>)}
             </button>
-            <div className={equipment ? "flex items-start gap-1" : "hidden"}>
-              <CharacterPanel />
-              <HelpPanel />
-            </div>
+            <DiseasePanel stats={stats} />
 
           </div>
 
           {/* Day counter – top-right of canvas */}
           <div className="absolute top-3 right-3 z-10 pointer-events-none">
-            <div className="bg-black/60 border border-amber-700/60 rounded-lg px-4 py-1 backdrop-blur-sm">
-              <span className="text-amber-300 font-bold text-sm tracking-widest">{elapsedTime % DAY_DURATION_MS < DAY_DURATION_MS*.25 || elapsedTime % DAY_DURATION_MS > DAY_DURATION_MS*.8 ? '🌙' : '☀️'} Tag {currentDay}</span>
+            <div className="island-time px-4 py-1">
+              <span className="text-amber-300 font-bold text-sm tracking-widest">{elapsedTime % DAY_DURATION_MS < DAY_DURATION_MS*.25 || elapsedTime % DAY_DURATION_MS > DAY_DURATION_MS*.8 ? '🌙' : '☀️'} Tag {currentDay}　{new Date(elapsedTime % DAY_DURATION_MS / DAY_DURATION_MS * 86400000).toISOString().slice(11,16)}</span>
             </div>
           </div>
 
@@ -222,19 +209,19 @@ export default function GameScreen() {
 
           {/* The dock toggles the detailed panels without covering the world. */}
           {building && !placementMode && <BuildBar />}
-          {!placementMode && <nav aria-label="Inselaktionen" className="absolute z-20 left-1/2 -translate-x-1/2 flex gap-1.5 rounded-xl border border-amber-100/40 bg-[#17160ed9] p-1.5 shadow-xl" style={{bottom:building ? 84 : 14}}>
+          {!placementMode && <nav aria-label="Inselaktionen" className="island-dock absolute z-20 left-1/2 -translate-x-1/2" style={{bottom:building ? 84 : 14}}>
             {([
               ['Inventar (I)',0,inventory,()=>setInventory(!inventory)],
               ['Techbaum (T)',1,techbaumOpen,()=>setTechbaumOpen(true)],
               ['Bauen',3,building,()=>setBuilding(!building)],
-              ['Journal',2,pending>0,()=>useJournalStore.getState().openJournal()],
-              ['Ausrüstung und Hilfe',5,equipment,()=>setEquipment(!equipment)],
               ['Spielmenü (Esc)',4,isPaused,()=>setPaused(true)],
             ] as const).map(([label,index,active,action]) => (
-              <button key={label} title={label} aria-label={label} onClick={action}
-                className={'rounded-lg border p-1 hover:bg-amber-100/15 hover:border-amber-200 ' + (active?'border-amber-300 bg-amber-200/20':'border-amber-50/35 bg-black/35')}>
-                <span className="block size-[clamp(28px,4vw,60px)]" style={{backgroundImage:'url(/island/dock.webp)',backgroundSize:'300% 300%',backgroundPosition:(index%3*50)+'% '+Math.floor(index/3)*50+'%'}} />
-              </button>
+              <Fragment key={label}>
+                {index===3 && <QuickSlots useSlot={activateQuickSlot}/>}
+                <button title={label} aria-label={label} onClick={action} aria-pressed={active} className="socket">
+                  {index===3 ? <ResourceIcon id="shelter" size={60}/> : <span style={{backgroundImage:'url(/island/dock.webp)',backgroundSize:'300% 300%',backgroundPosition:(index%3*50)+'% '+Math.floor(index/3)*50+'%'}} />}
+                </button>
+              </Fragment>
             ))}
           </nav>}
           {(building || selected) && <ConstructionPanel />}
@@ -242,28 +229,11 @@ export default function GameScreen() {
       </div>
 
       {/* Right Sidebar */}
-      <JournalModal />
-      <div inert={isAwakening} className={`${inventory ? "flex" : "hidden"} pack-window w-80 bg-slate-800 border-l border-slate-700 flex-col overflow-hidden ${isAwakening ? "invisible" : "hud-reveal"}`}>
-        {/* Tutorial panel */}
-        {!tutorialSkipped && tutorialStep > 0 && (
-          <div className="px-3 pt-2">
-            <TutorialPanel />
-          </div>
-        )}
-
-
-
-        {/* Skills panel — moved from canvas */}
-        <div className="relative px-3 py-3 border-b border-slate-700">
-          <button type="button" aria-label="Inventar schließen" onClick={()=>setInventory(false)} className="absolute top-1 right-2 rounded-lg px-2 py-1 text-amber-100">✕</button>
-          <SkillsBar />
-        </div>
-
-        <GameHUD />
-        <div className="flex-1 overflow-y-auto min-h-0">
-          <InventoryPanel />
-        </div>
-      </div>
+      {inventory && !isAwakening && <aside className="pack-window">
+        <InventoryPanel close={()=>setInventory(false)}/>
+      </aside>}
+      {!tutorialSkipped && tutorialStep > 0 && !isAwakening &&
+        <div className="absolute left-3 top-32 z-20 max-w-xs"><TutorialPanel /></div>}
 
       <DiscoveryToast blocked={isAwakening || isPaused || showSleepMenu} />
 
