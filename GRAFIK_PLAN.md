@@ -76,9 +76,8 @@ Für den Vorher/Nachher-Vergleich möglichst denselben Spielstand, dieselbe Posi
 | Spieler | Zusammengesetzte geometrische Körperteile, richtungsabhängige Darstellung und achtphasiger Laufzyklus | Animation ist bereits vorhanden; Silhouette, Proportionen und Bewegungsrhythmus gezielt verbessern |
 | Bauten | Eigene Zeichnungen, z. B. Blattmatte mit Arbeitsstein und Unterschlupf mit Stützen/Dach | Formensprache angleichen und Zustände deutlicher machen, vorhandene Details nutzen |
 | Texturvorbereitung | `SpriteFactory.ts` erzeugt Canvas-Texturen, ist nach Referenzsuche derzeit nicht eingebunden | Vorhandenen Ansatz prüfen; keinen zweiten konkurrierenden Ressourcenrenderer daneben aufbauen |
-| Effekte | `ParticleManager.ts` ist ebenfalls nicht eingebunden; Bildschirmunschärfe ist in `GameScreen.tsx` vorhanden | Effekte erst nach visueller und technischer Basis verbessern; Unschärfe separat auf Kosten prüfen |
+| Effekte | Bildschirmunschärfe ist in `GameScreen.tsx` vorhanden | Effekte erst nach visueller und technischer Basis verbessern; Unschärfe separat auf Kosten prüfen |
 
-`src/assets/hero.png` ist eine abstrakte Vorlagengrafik, keine Spielfigur und keine geeignete Stilreferenz.
 
 ## Vorgeschlagene Gestaltungsregeln
 

@@ -1,6 +1,9 @@
-import { useEffect, useCallback, useState } from 'react';
+import ResourceIcon from '../game/ResourceIcon';
+import './IslandPack.css';
+import { QuickSlots } from '../game/PackActions';
+import { Fragment, useEffect, useCallback, useState } from 'react';
 import GameCanvas from '../game/GameCanvas';
-import GameHUD from '../game/GameHUD';
+import { DiseasePanel } from '../game/GameHUD';
 import InventoryPanel from '../game/InventoryPanel';
 import CraftingModal from '../game/CraftingModal';
 import TechbaumModal from '../game/TechbaumModal';
@@ -10,16 +13,13 @@ import CampfireModal from '../game/CampfireModal';
 import PalmShelterModal from '../game/PalmShelterModal';
 import SleepModal from '../game/SleepModal';
 import StorageBoxModal from '../game/StorageBoxModal';
-import CharacterPanel from '../game/CharacterPanel';
-import IntroModal from '../game/IntroModal';
+import Awakening from '../game/Awakening';
 import TutorialPanel from '../game/TutorialPanel';
 import ToastStack from '../game/ToastStack';
-import JournalModal from '../game/JournalModal';
-import SkillsBar from '../game/SkillsBar';
+import DiscoveryToast from '../game/DiscoveryToast';
 import StatsOverlay from '../game/StatsOverlay';
 import PauseMenu from './PauseMenu';
 import DevPanel from '../game/DevPanel';
-import HelpPanel from '../game/HelpPanel';
 import PickupMenu from '../game/PickupMenu';
 import { useGameStore } from '../../store/gameStore';
 import { usePlayerStore } from '../../store/playerStore';
@@ -28,8 +28,17 @@ import { useTutorialStore } from '../../store/tutorialStore';
 import { useWorldStore } from '../../store/worldStore';
 import { useJournalStore } from '../../store/journalStore';
 import { USABLE } from '../game/InventoryPanel';
+import { watchDiscoveries } from '../../services/game/discoveryProgress';
 
 export default function GameScreen() {
+  const [inventory, setInventory] = useState(()=>new URLSearchParams(location.search).has('inventar') || !useTutorialStore.getState().skipped);
+  useEffect(()=>{
+    if(new URLSearchParams(location.search).has('inventar')) history.replaceState(null,'',location.pathname);
+  },[]);
+  const [building, setBuilding] = useState(false);
+  const [details, setDetails] = useState(false);
+  const selected = useGameStore(s => s.constructionSelected);
+  const stats = usePlayerStore(s => s.player.stats);
   const fatigue         = usePlayerStore(s => s.player.stats.fatigue ?? 0);
   const placementMode   = useGameStore(s => s.placementMode);
   const exitPlacement   = useGameStore(s => s.exitPlacementMode);
@@ -43,33 +52,19 @@ export default function GameScreen() {
   const setTechbaumOpen = useGameStore(s => s.setTechbaumOpen);
   const storageBoxId    = useGameStore(s => s.storageBoxId);
   const closeStorageBox = useGameStore(s => s.closeStorageBox);
-  const useBeltSlot     = usePlayerStore(s => s.useBeltSlot);
+  const activateBeltSlot = usePlayerStore(s => s.useBeltSlot);
   const updateStats     = usePlayerStore(s => s.updateStats);
 
   const devMode         = useGameStore(s => s.devMode);
   const elapsedTime     = useGameStore(s => s.elapsedTime);
   const currentDay      = Math.floor(elapsedTime / DAY_DURATION_MS) + 1;
-  const isAwakening     = useGameStore(s => s.isAwakening);
-  const awakeningBlur   = useGameStore(s => s.awakeningBlur);
-  const [subtitlePhase, setSubtitlePhase] = useState(0); // 0=hidden, 1-4=lines, 5=fading, 6=gone
-
-  useEffect(() => {
-    if (!isAwakening) return;
-    setSubtitlePhase(0);
-    const t1 = setTimeout(() => setSubtitlePhase(1), 2800);
-    const t2 = setTimeout(() => setSubtitlePhase(2), 5200);
-    const t3 = setTimeout(() => setSubtitlePhase(3), 7400);
-    const t4 = setTimeout(() => setSubtitlePhase(4), 9400);
-    const t5 = setTimeout(() => setSubtitlePhase(5), 11500);
-    const t6 = setTimeout(() => setSubtitlePhase(6), 13500);
-    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); clearTimeout(t4); clearTimeout(t5); clearTimeout(t6); };
-  }, [isAwakening]);
-
-  const introDismissed  = useTutorialStore(s => s.introDismissed);
+  const isAwakening = useGameStore(s => s.isAwakening || s.isNewGame);
   const tutorialStep    = useTutorialStore(s => s.currentStep);
   const completeStep    = useTutorialStore(s => s.completeStep);
   const tutorialSkipped = useTutorialStore(s => s.skipped);
   const closeCrafting = useCallback(() => setCraftingOpen(false), [setCraftingOpen]);
+
+  useEffect(watchDiscoveries, []);
 
   // ── Tutorial step detection ──────────────────────────────────────
   // Step 1: Wasserquelle finden → wenn Wasser im Inventar (gesammelt an Quelle)
@@ -93,14 +88,15 @@ export default function GameScreen() {
     return usePlayerStore.subscribe(check);
   }, [tutorialStep, tutorialSkipped, completeStep]);
 
-  // Step 3: Feuersteine ×2
+  // Step 3: Feuersteine und Kieselsteine
   useEffect(() => {
     if (tutorialSkipped || tutorialStep !== 3) return;
     const check = () => {
       const items = usePlayerStore.getState().player.inventory.items;
-      const count = items.find(i => i.resourceId === 'flint')?.quantity ?? 0;
-      if (count >= 2) completeStep(3);
+      const count = (id: string) => items.filter(i => i.resourceId === id).reduce((sum, i) => sum + i.quantity, 0);
+      if (count('flint') >= 2 && count('pebbles') >= 2) completeStep(3);
     };
+    check();
     return usePlayerStore.subscribe(check);
   }, [tutorialStep, tutorialSkipped, completeStep]);
 
@@ -116,40 +112,42 @@ export default function GameScreen() {
       const inHand = eq?.leftHand?.resourceId === 'flint_knife' || eq?.rightHand?.resourceId === 'flint_knife';
       if (inInv || inHand) completeStep(4);
     };
+    check();
     return usePlayerStore.subscribe(check);
   }, [tutorialStep, tutorialSkipped, completeStep]);
 
   // Step 5: Lagerfeuer gebaut
   useEffect(() => {
     if (tutorialSkipped || tutorialStep !== 5) return;
-    return useWorldStore.subscribe((state) => {
-      if (state.world?.structures.some(s => s.type === 'campfire')) completeStep(5);
-    });
+    const check = () => {
+      if (useWorldStore.getState().world?.structures.some(s => s.type === 'campfire')) completeStep(5);
+    };
+    check();
+    return useWorldStore.subscribe(check);
   }, [tutorialStep, tutorialSkipped, completeStep]);
-
-  // Step 6: Schlafen (SleepModal geöffnet)
-  useEffect(() => {
-    if (tutorialSkipped || tutorialStep !== 6) return;
-    if (showSleepMenu) completeStep(6);
-  }, [showSleepMenu, tutorialStep, tutorialSkipped, completeStep]);
-
-  // Crafting-Menü öffnen triggert Tutorial-Hinweis für Step 4 (nur Feedback, kein Skip)
-  useEffect(() => {
-    if (tutorialSkipped || tutorialStep !== 4) return;
-    // nichts: Step 4 wird durch Inventar-Check abgehakt
-  }, [craftingOpen, tutorialStep, tutorialSkipped]);
 
   useEffect(() => {
     document.body.style.overflow = 'hidden';
     return () => { document.body.style.overflow = 'auto'; };
   }, []);
 
+  const activateQuickSlot = useCallback((index:number)=>{
+    if (isPaused || index<0 || index>3) return;
+    const {stats,equipment} = usePlayerStore.getState().player;
+    const id = equipment.belt[index]?.resourceId;
+    if (!id || !USABLE[id]) return;
+    if (USABLE[id].label==='Essen' && stats.hunger<=0) return;
+    if (activateBeltSlot(index as 0|1|2|3)) updateStats(USABLE[id].effect(stats));
+  },[activateBeltSlot,updateStats,isPaused]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Avoid key-repeat toggles (notably "C" opening and immediately closing modals)
       if (e.repeat) return;
+      if (e.key !== 'Escape' && e.target instanceof HTMLElement && e.target.matches('input,textarea,select')) return;
+      if (e.key.toLowerCase() === 'i' && !isPaused) setInventory(v => !v);
 
       if (e.key === 'Escape') {
+        if (useJournalStore.getState().isOpen) { useJournalStore.getState().closeJournal(); return; }
         if (useGameStore.getState().placementMode) { useGameStore.getState().exitPlacementMode(); return; }
         if (useGameStore.getState().palmShelterModalId) { useGameStore.getState().closePalmShelterModal(); return; }
         if (useGameStore.getState().pickupMenuOpen) { useGameStore.getState().closePickupMenu(); return; }
@@ -163,119 +161,87 @@ export default function GameScreen() {
         setTechbaumOpen(!useGameStore.getState().techbaumOpen);
       }
 
-      // Belt quick-use: 1 / 2 / 3
-      const beltIdx = e.key === '1' ? 0 : e.key === '2' ? 1 : e.key === '3' ? 2 : -1;
-      if (beltIdx >= 0 && !isPaused) {
-        const FOOD_IDS = new Set([
-          'food', 'cooked_food', 'cooked_fish_meal', 'mushroom', 'cooked_mushroom',
-          'exotic_fruit', 'turtle_meat', 'cooked_turtle', 'crab_meat', 'cooked_crab',
-        ]);
-        const currentStats = usePlayerStore.getState().player.stats;
-        const peekId = usePlayerStore.getState().player.equipment.belt[beltIdx as 0|1|2]?.resourceId;
-        if (peekId && FOOD_IDS.has(peekId) && currentStats.hunger <= 0) {
-          // satt — nichts tun
-        } else {
-          const resourceId = useBeltSlot(beltIdx as 0|1|2);
-          if (resourceId) {
-            const def = USABLE[resourceId];
-            if (def) updateStats(def.effect(currentStats));
-          }
-        }
-      }
+      if (/^[1-4]$/.test(e.key)) activateQuickSlot(Number(e.key)-1);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [setPaused, isPaused, craftingOpen, closeGatherMenu, setCraftingOpen, setTechbaumOpen, storageBoxId, closeStorageBox, useBeltSlot, updateStats]);
+  }, [setPaused, isPaused, craftingOpen, closeGatherMenu, setCraftingOpen, setTechbaumOpen, storageBoxId, closeStorageBox, activateQuickSlot]);
 
   return (
-    <div className="flex w-full h-screen bg-black relative">
+    <div className="flex w-full h-screen bg-black relative overflow-hidden">
       {/* Game Canvas — blur increases with fatigue stage */}
       <div
         className="flex-1 relative"
         style={{
           minWidth: 0,
-          filter: awakeningBlur > 0
-            ? `blur(${awakeningBlur.toFixed(1)}px)`
-            : fatigue >= 80 ? 'blur(2.5px)' : fatigue >= 65 ? 'blur(1.2px)' : fatigue >= 45 ? 'blur(0.4px)' : 'none',
-          transition: awakeningBlur > 0 ? 'filter 0.1s linear' : 'filter 2s ease',
+          filter: fatigue >= 80 ? 'blur(2.5px)' : fatigue >= 65 ? 'blur(1.2px)' : fatigue >= 45 ? 'blur(0.4px)' : 'none',
+          transition: 'filter 2s ease',
         }}
       >
-        <GameCanvas />
-        {/* Character panel + action buttons – top-left of canvas */}
-        <div className="absolute top-3 left-3 z-10 pointer-events-auto flex flex-col items-start gap-1">
-          <div className="flex items-start gap-1">
-            <CharacterPanel />
-            <HelpPanel />
+        <Awakening active={isAwakening}><GameCanvas /></Awakening>
+        <div inert={isAwakening} className={isAwakening ? "invisible" : "hud-reveal"}>
+          {/* Character panel + action buttons – top-left of canvas */}
+          <div className="absolute top-3 left-3 z-10 pointer-events-auto flex flex-col items-start gap-1">
+            <button type="button" title="Alle Werte" onClick={() => setDetails(!details)}
+              className="island-vitals bg-[#1b1a12e8] border border-[#dcc79276] shadow-lg rounded-xl px-3 py-2 grid gap-1">
+              {([['❤️',stats.health,'#ff5849'],['💧',100-stats.thirst,'#26c4f6'],['🍗',100-stats.hunger,'#ffbe37'],
+                ...([['⚡',stats.stamina,'#afdc56']])] as [string,number,string][]).map(([icon,value,color]) =>
+                <span key={icon} className="flex items-center gap-2 text-sm leading-4">
+                  {icon}<span className="w-[clamp(72px,10vw,160px)] h-2.5 bg-white/15 rounded-full overflow-hidden">
+                    <span className="block h-full rounded-full" style={{width: value+'%',background:color}} />
+                  </span>
+                </span>)}
+            </button>
+            <DiseasePanel stats={stats} />
+
           </div>
-          <JournalButton />
-        </div>
 
-        {/* Day counter – top-right of canvas */}
-        <div className="absolute top-3 right-3 z-10 pointer-events-none">
-          <div className="bg-black/60 border border-amber-700/60 rounded-lg px-4 py-1 backdrop-blur-sm">
-            <span className="text-amber-300 font-bold text-sm tracking-widest">Tag {currentDay}</span>
+          {/* Day counter – top-right of canvas */}
+          <div className="absolute top-3 right-3 z-10 pointer-events-none">
+            <div className="island-time px-4 py-1">
+              <span className="text-amber-300 font-bold text-sm tracking-widest">{elapsedTime % DAY_DURATION_MS < DAY_DURATION_MS*.25 || elapsedTime % DAY_DURATION_MS > DAY_DURATION_MS*.8 ? '🌙' : '☀️'} Tag {currentDay}　{new Date(elapsedTime % DAY_DURATION_MS / DAY_DURATION_MS * 86400000).toISOString().slice(11,16)}</span>
+            </div>
           </div>
+
+          {/* Stats overlay – top-center of canvas */}
+          {(details || (stats.temperature ?? 50) < 30 || (stats.temperature ?? 50) > 70 || fatigue > 75) && <StatsOverlay />}
+          <ToastStack />
+
+          {/* The dock toggles the detailed panels without covering the world. */}
+          {building && !placementMode && <BuildBar />}
+          {!placementMode && <nav aria-label="Inselaktionen" className="island-dock absolute z-20 left-1/2 -translate-x-1/2" style={{bottom:building ? 84 : 14}}>
+            {([
+              ['Inventar (I)',0,inventory,()=>setInventory(!inventory)],
+              ['Techbaum (T)',1,techbaumOpen,()=>setTechbaumOpen(true)],
+              ['Bauen',3,building,()=>setBuilding(!building)],
+              ['Spielmenü (Esc)',4,isPaused,()=>setPaused(true)],
+            ] as const).map(([label,index,active,action]) => (
+              <Fragment key={label}>
+                {index===3 && <QuickSlots useSlot={activateQuickSlot}/>}
+                <button title={label} aria-label={label} onClick={action} aria-pressed={active} className="socket">
+                  {index===3 ? <ResourceIcon id="shelter" size={60}/> : <span style={{backgroundImage:'url(./island/dock.webp)',backgroundSize:'300% 300%',backgroundPosition:(index%3*50)+'% '+Math.floor(index/3)*50+'%'}} />}
+                </button>
+              </Fragment>
+            ))}
+          </nav>}
+          {(building || selected) && <ConstructionPanel />}
         </div>
-
-        {/* Stats overlay – top-center of canvas */}
-        <StatsOverlay />
-        <ToastStack />
-
-        {/* HelpPanel moved to top-left next to CharacterPanel */}
-
-        {/* RimWorld-style build bar – bottom of canvas */}
-        <BuildBar />
-        <ConstructionPanel />
       </div>
 
       {/* Right Sidebar */}
-      <div className="w-80 bg-slate-800 border-l border-slate-700 flex flex-col overflow-hidden">
-        {/* Crafting + Menu buttons */}
-        <div className="px-3 pt-3 pb-2 border-b border-slate-700 flex gap-2">
-          <button
-            onClick={() => setTechbaumOpen(true)}
-            className="flex-1 py-1.5 bg-amber-700 hover:bg-amber-600 text-white font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
-          >
-            <span>📊</span>
-            <span>Techbaum</span>
-            <span className="text-amber-300 font-normal">(T)</span>
-          </button>
-          <button
-            onClick={() => setPaused(true)}
-            className="flex-1 py-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold text-xs rounded-lg transition-colors flex items-center justify-center gap-1.5"
-            title="Pause (Esc)"
-          >
-            <span>⏸</span>
-            <span>Menü</span>
-          </button>
-        </div>
+      {inventory && !isAwakening && <aside className="pack-window">
+        <InventoryPanel close={()=>setInventory(false)}/>
+      </aside>}
+      {!tutorialSkipped && tutorialStep > 0 && !isAwakening &&
+        <div className="absolute left-3 top-32 z-20 max-w-xs"><TutorialPanel /></div>}
 
-        {/* Tutorial panel */}
-        {!tutorialSkipped && tutorialStep > 0 && (
-          <div className="px-3 pt-2">
-            <TutorialPanel />
-          </div>
-        )}
-
-        <JournalModal />
-
-        {/* Skills panel — moved from canvas */}
-        <div className="px-3 py-2 border-b border-slate-700">
-          <SkillsBar />
-        </div>
-
-        <GameHUD />
-        <div className="flex-1 overflow-y-auto min-h-0">
-          <InventoryPanel />
-        </div>
-      </div>
+      <DiscoveryToast blocked={isAwakening || isPaused || showSleepMenu} />
 
       {/* Placement mode overlay */}
       {placementMode && (
         <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
           <div className="bg-black/70 border border-green-500/50 rounded-xl px-5 py-3 text-center backdrop-blur-sm">
               <div className="text-green-400 font-bold text-sm mb-0.5">{placementMode.sourceId ? 'Ziel zum Versetzen wählen' : 'Bauplan platzieren'}</div>
-              <div className="text-sky-200 text-xs">Blaue Umrandung: Platzbedarf des bekannten Ausbaus. Nach dem Platzieren optional reservieren.</div>
             <div className="text-slate-300 text-xs">Klicken zum Platzieren &nbsp;·&nbsp; <span className="text-slate-400">Esc = Abbrechen</span></div>
           </div>
         </div>
@@ -312,91 +278,6 @@ export default function GameScreen() {
 
       {/* Pause overlay */}
       {isPaused && <PauseMenu />}
-
-      {/* Intro modal — shown once on first play */}
-      {!introDismissed && <IntroModal />}
-
-      {/* Cinematic subtitle awakening overlay */}
-      {subtitlePhase >= 1 && subtitlePhase < 6 && (
-        <div
-          className="absolute inset-x-0 bottom-0 z-[900000] pointer-events-none"
-          style={{ opacity: subtitlePhase === 5 ? 0 : 1, transition: 'opacity 2s ease' }}
-        >
-          {/* Gradient vignette at bottom */}
-          <div className="absolute inset-x-0 bottom-0 h-48"
-               style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.5) 60%, transparent 100%)' }} />
-
-          <div className="relative px-10 pb-10 pt-16 max-w-3xl mx-auto">
-            {/* Chapter label */}
-            <SubtitleLine
-              visible={subtitlePhase >= 1}
-              text="— Kapitel I —"
-              className="text-amber-600/80 text-sm tracking-[0.5em] uppercase font-light mb-4"
-            />
-            {/* Main line */}
-            <SubtitleLine
-              visible={subtitlePhase >= 2}
-              text="Du öffnest die Augen. Sand. Salz. Stille."
-              className="text-white text-3xl font-light tracking-wide leading-snug mb-4"
-              style={{ textShadow: '0 2px 30px rgba(0,0,0,0.9)' }}
-            />
-            {/* Story line 1 */}
-            <SubtitleLine
-              visible={subtitlePhase >= 3}
-              text="Das Schiff ist verschwunden. Die anderen auch. Nur das Rauschen der Wellen bleibt."
-              className="text-slate-300 text-lg font-light leading-relaxed tracking-wide mb-6"
-              style={{ textShadow: '0 1px 16px rgba(0,0,0,1)' }}
-            />
-            {/* Final dramatic line */}
-            <SubtitleLine
-              visible={subtitlePhase >= 4}
-              text="Überlebe."
-              className="text-amber-400 text-2xl font-semibold tracking-[0.4em] uppercase"
-              style={{ textShadow: '0 0 32px rgba(255,180,50,0.6)' }}
-            />
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function JournalButton() {
-  const pendingCount = useJournalStore(s => s.pending.length);
-  const openJournal  = useJournalStore(s => s.openJournal);
-  return (
-    <button
-      onClick={openJournal}
-      className="relative flex items-center gap-1.5 px-2.5 py-1 bg-amber-950/80 hover:bg-amber-900/80 border border-amber-700/50 rounded-lg text-amber-300 text-xs font-semibold shadow-lg transition-colors"
-    >
-      <span>📖</span>
-      <span>Journal</span>
-      {pendingCount > 0 && (
-        <span className="absolute -top-1.5 -right-1.5 w-4 h-4 bg-red-600 rounded-full text-[9px] text-white font-bold flex items-center justify-center animate-pulse">
-          {pendingCount}
-        </span>
-      )}
-    </button>
-  );
-}
-
-function SubtitleLine({ visible, text, className, style }: {
-  visible: boolean;
-  text: string;
-  className?: string;
-  style?: React.CSSProperties;
-}) {
-  return (
-    <div
-      className={className}
-      style={{
-        ...style,
-        opacity: visible ? 1 : 0,
-        transform: visible ? 'translateY(0)' : 'translateY(8px)',
-        transition: 'opacity 1.4s ease, transform 1.4s ease',
-      }}
-    >
-      {text}
     </div>
   );
 }

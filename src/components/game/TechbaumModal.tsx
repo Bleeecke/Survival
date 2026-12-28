@@ -1,4 +1,6 @@
+import ResourceIcon from './ResourceIcon';
 import { useState } from 'react';
+import { useJournalStore } from '../../store/journalStore';
 import { RECIPES } from '../../data/recipes';
 import { craftingSystem } from '../../services/game/CraftingSystem';
 import { usePlayerStore } from '../../store/playerStore';
@@ -41,8 +43,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   utility: 'Nützliches', resource: 'Ressourcen', medicine: 'Medizin',
 };
 
-const CATEGORY_ICONS: Record<string, string> = {
-  tool: '🔨', food: '🍖', weapon: '⚔️', utility: '⚙️', resource: '🪵', medicine: '🌿',
+const CATEGORY_ICONS: Record<string,string> = {
+  tool:'build', food:'cooked_fish_meal', weapon:'stone_spear', utility:'compass', resource:'wood', medicine:'herbs',
 };
 
 type FilterMode = 'all' | 'craftable' | 'locked';
@@ -58,6 +60,7 @@ export default function TechbaumModal({ onClose }: { onClose: () => void }) {
   usePlayerStore(s => s.knownMaterials);
   usePlayerStore(s => s.player.skills);
   usePlayerStore(s => s.player.equipment);
+  useJournalStore(s => s.discoveryProgress);
 
   // All non-structure, non-campfire recipes — grouped by category
   const allRecipes = RECIPES.filter(r => !STRUCTURE_IDS.has(r.id));
@@ -84,6 +87,8 @@ export default function TechbaumModal({ onClose }: { onClose: () => void }) {
 
   const categoryOrder = ['tool', 'weapon', 'resource', 'utility', 'food', 'medicine'];
   const sortedCategories = categoryOrder.filter(c => byCategory[c]?.length);
+  const known = (c:string) => byCategory[c].some(r=>craftingSystem.isDiscovered(r,inventory));
+  sortedCategories.sort((a,b)=>Number(known(b))-Number(known(a)));
   const otherCategories = Object.keys(byCategory).filter(c => !categoryOrder.includes(c));
 
   const totalDiscovered = allRecipes.filter(r => craftingSystem.isDiscovered(r, inventory)).length;
@@ -92,21 +97,22 @@ export default function TechbaumModal({ onClose }: { onClose: () => void }) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(3px)' }}
+      style={{ background: 'rgba(9,12,6,0.62)', backdropFilter: 'blur(3px)' }}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="bg-slate-800 border border-slate-600 rounded-2xl shadow-2xl flex flex-col"
+      <div className="tech-window bg-slate-800 border border-slate-600 rounded-2xl shadow-2xl flex flex-col"
            style={{ width: 'min(860px, 96vw)', height: 'min(720px, 92vh)' }}>
 
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-700 flex-shrink-0">
-          <div>
-            <h2 className="text-xl font-bold text-white">📊 Techbaum</h2>
+        <div className="tech-banner flex items-center justify-between px-6 py-4 border-b border-slate-700 flex-shrink-0">
+          <div className="flex items-center gap-4">
+            <ResourceIcon id="stone_axe" size={62} />
+            <div><h2 className="island-heading">Techbaum</h2>
             <p className="text-slate-400 text-xs mt-0.5">
               {totalDiscovered} entdeckt · {totalCraftable} herstellbar · {allRecipes.length} gesamt
-            </p>
+            </p></div>
           </div>
-          <button onClick={onClose}
+          <button aria-label="Techbaum schließen" onClick={onClose}
             className="w-8 h-8 flex items-center justify-center rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-300 hover:text-white transition-colors text-lg">
             ✕
           </button>
@@ -121,13 +127,13 @@ export default function TechbaumModal({ onClose }: { onClose: () => void }) {
                 className={`px-3 py-1 text-xs rounded-lg font-semibold transition-colors ${
                   filter === f ? 'bg-amber-700 text-white' : 'bg-slate-700 text-slate-300 hover:bg-slate-600'
                 }`}>
-                {f === 'all' ? 'Alle' : f === 'craftable' ? '✅ Herstellbar' : '🔒 Gesperrt'}
+                {f === 'all' ? 'Alle' : f === 'craftable' ? 'Herstellbar' : 'Gesperrt'}
               </button>
             ))}
           </div>
           <input
             type="text"
-            placeholder="Suche…"
+            aria-label="Rezept suchen" placeholder="Rezept suchen …"
             value={search}
             onChange={e => setSearch(e.target.value)}
             className="ml-auto px-3 py-1 text-xs rounded-lg bg-slate-700 border border-slate-600 text-slate-200 placeholder-slate-500 outline-none focus:border-amber-600 w-36"
@@ -139,11 +145,11 @@ export default function TechbaumModal({ onClose }: { onClose: () => void }) {
           {[...sortedCategories, ...otherCategories].map(cat => (
             <div key={cat}>
               <h3 className="text-sm font-bold text-slate-300 mb-2 flex items-center gap-2">
-                <span>{CATEGORY_ICONS[cat] ?? '▪'}</span>
+                <ResourceIcon id={CATEGORY_ICONS[cat]} size={28} />
                 <span>{CATEGORY_LABELS[cat] ?? cat}</span>
                 <span className="text-slate-500 font-normal">({byCategory[cat].length})</span>
               </h3>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {byCategory[cat].map(r => (
                   <TechCard key={r.id} recipe={r} inventory={inventory} />
                 ))}
@@ -161,7 +167,7 @@ export default function TechbaumModal({ onClose }: { onClose: () => void }) {
         {/* Footer */}
         <div className="px-6 py-2 border-t border-slate-700 flex-shrink-0 text-xs text-slate-500 flex gap-4">
           <span>Rezepte erscheinen durch Materialentdeckung</span>
-          <span className="ml-auto">T / Esc → schließen</span>
+          <span className="ml-auto">T / Esc zum Schließen</span>
         </div>
       </div>
     </div>
@@ -179,18 +185,18 @@ function TechCard({ recipe, inventory }: {
   const hasTool    = craftingSystem.hasRequiredTool(recipe, inventory);
   const hasSkill   = craftingSystem.hasRequiredSkill(recipe);
 
-  const statusColor = !discovered ? 'border-slate-700 opacity-50' :
+  const statusColor = !discovered ? 'border-slate-700 recipe-locked' :
                       canCraft    ? 'border-green-700' :
                                     'border-slate-600';
 
   return (
-    <div className={`rounded-xl border p-3 bg-slate-700/40 ${statusColor}`}>
+    <div className={`tech-card rounded-xl border p-3 bg-slate-700/40 ${statusColor}`}>
       <div className="flex items-start gap-2">
-        <span className="text-2xl leading-none mt-0.5">{recipe.icon}</span>
+        <span className="item-socket"><ResourceIcon id={recipe.id==='obsidian_blade' ? recipe.id : recipe.outputs[0]?.resourceId} size={36} fallback={recipe.icon} /></span>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
             <span className={`text-sm font-semibold truncate ${discovered ? 'text-white' : 'text-slate-500'}`}>
-              {discovered ? recipe.name : '???'}
+              {discovered ? recipe.name : 'Unbekannt'}
             </span>
             {canCraft && <span className="text-green-400 text-xs shrink-0">✓</span>}
             {discovered && !canCraft && !hasTool && <span className="text-orange-400 text-xs shrink-0">Werkzeug fehlt</span>}

@@ -20,7 +20,7 @@ function getSkyGradient(fh: number): [string, string, string] {
   if (fh < 5 || fh >= 22)  return ['#03030f', '#07071e', '#0d0d30'];
   if (fh < 6.5)            return ['#1a0830', '#8b2500', '#e05010'];
   if (fh < 8)              return ['#1a4a8a', '#c46010', '#f9a040'];
-  if (fh < 17)             return ['#0e50b0', '#1878d4', '#6eb8f0'];
+  if (fh < 17)             return ['#132e2d', '#315346', '#ae8d54'];
   if (fh < 18.5)           return ['#1a1040', '#b04018', '#e06828'];
   if (fh < 21)             return ['#0a0620', '#4a1a38', '#801e38'];
   return ['#03030f', '#07071e', '#0d0d30'];
@@ -58,12 +58,12 @@ export default function ClockWidget({ elapsedMs, day }: { elapsedMs: number; day
 
   const [skyTop, skyMid, skyBot] = getSkyGradient(fh);
 
-  let phase = 'Day';
+  let phase = 'Tag';
   let phaseClass = 'text-yellow-200';
-  if (fh < 5 || fh >= 22)       { phase = 'Night'; phaseClass = 'text-blue-300'; }
-  else if (fh < 8)              { phase = 'Dawn';  phaseClass = 'text-orange-300'; }
-  else if (fh < 17)             { phase = 'Day';   phaseClass = 'text-yellow-200'; }
-  else if (fh < 22)             { phase = 'Dusk';  phaseClass = 'text-orange-400'; }
+  if (fh < 5 || fh >= 22)       { phase = 'Nacht'; phaseClass = 'text-blue-300'; }
+  else if (fh < 8)              { phase = 'Morgengrauen';  phaseClass = 'text-orange-300'; }
+  else if (fh < 17)             { phase = 'Tag';   phaseClass = 'text-yellow-200'; }
+  else if (fh < 22)             { phase = 'Abenddämmerung';  phaseClass = 'text-orange-400'; }
 
   const SUN_RAYS = [0, 45, 90, 135];
 
@@ -101,6 +101,7 @@ export default function ClockWidget({ elapsedMs, day }: { elapsedMs: number; day
 
         {/* Sky background */}
         <rect width={W} height={H} fill="url(#skyGrad)" />
+        <image href="./island/title.webp" width={W} height={H} preserveAspectRatio="xMidYMid slice" opacity={isNight ? .13 : .46} />
 
         {/* Horizon glow */}
         {isDawnDusk && <rect width={W} height={H} fill="url(#horizGlow)" />}
@@ -182,25 +183,11 @@ export default function ClockWidget({ elapsedMs, day }: { elapsedMs: number; day
           </g>
         )}
 
-        {/* Ground strip */}
-        <rect x="0" y={GROUND_Y - 1} width={W} height="7" fill="#1c3a1e" />
-        <rect x="0" y={GROUND_Y - 1} width={W} height="2" fill="#2d5c30" />
-
-        {/* Time text */}
-        <text
-          x={W / 2} y={H - 9}
-          textAnchor="middle"
-          fill="rgba(255,255,255,0.85)"
-          fontSize="8.5"
-          fontFamily="monospace"
-          fontWeight="bold"
-        >
-          {timeStr}
-        </text>
       </svg>
 
       <div className="flex justify-between items-center mt-1 px-0.5">
-        <span className="text-slate-500 text-xs">Day {day}</span>
+        <span className="text-slate-500 text-xs">Tag {day}</span>
+        <span className="text-sm font-bold tabular-nums text-amber-100">{timeStr}</span>
         <span className={`text-xs font-semibold ${phaseClass}`}>{phase}</span>
       </div>
     </div>

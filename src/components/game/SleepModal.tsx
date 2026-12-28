@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
+import { useTutorialStore } from '../../store/tutorialStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { useWorldStore } from '../../store/worldStore';
 import { DAY_DURATION_MS } from '../../data/worldConfig';
@@ -113,6 +114,7 @@ export default function SleepModal() {
         temperature: sleepTemp,
       });
       tickTime(hours * HOUR_MS);
+      useTutorialStore.getState().completeStep(6);
       setTimeout(() => {
         setFadeState('fading-in');
         setTimeout(() => {

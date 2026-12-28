@@ -1,5 +1,11 @@
 # CLAUDE.md – Survival Game: Agenten-Wissensdatei
 
+- **Lagergrafik und Aufräumen (2026-12-03):** `CampArt.ts` zeichnet geflochtene Schlafmatte und Bett, Palmendach, Holzunterkunft, Blockhütte, Feuerstelle und Arbeitsplatz. Bauphasen verwenden dieselben Formen und Materialien. Unterkünfte werden in ihrer gespeicherten Breite gezeichnet. Entfernt wurden der ungenutzte Crafting-Einstieg, die alte Skill-Anzeige, der unverbundene Partikel- und Grübel-Code sowie alte Vorlagenbilder. Spielstand-Migration und Journal bleiben im aktiven Ablauf.
+
+- **Figur und Bauablauf (2026-12-03):** `PlayerArt.ts` zeichnet die Figur in vier Blickrichtungen mit gelenkigen Gliedmaßen und durch Laufstrecke gesteuerten Schritten. Gehen, Sprint, Stillstand, Sammeln, Arbeiten, Tragen und Aufstehen verwenden dieselbe Figur. Baustellen zeigen Materialstand und drei Hauptaktionen. Zuweisen und Bauen reichen bis zwei Felder um die Baufläche, diagonal eingeschlossen. Unpassierbare Höhenkanten sperren die Arbeit. Positionswechsel innerhalb der Reichweite brechen den Bauauftrag nicht ab.
+
+- **Frühe Entdeckungen (2026-12-03):** Erstfunde und hergestellte Materialien erscheinen einzeln als bebilderte Hinweise und bleiben im Journal. Arbeitsplatz, Palmendach, Lagerfeuerstelle und sechs frühe Rezepte entstehen aus kumulativ bekannten Materialien und gegebenenfalls einem erreichten Arbeitsplatz oder einem brennenden Feuer. `data/discoveries.ts` liest die Zutaten aus den bestehenden Bau- und Rezeptdefinitionen. `services/game/discoveryProgress.ts` übernimmt bereits sichtbare Pläne alter Spielstände still in das Journal. Freies Crafting bleibt ein Testzugang und markiert keine Pläne als entdeckt.
+
 - **Release v2.1 (2026-11-09):** Changelog und Versionsanzeige fuer Mehrfachspielstaende, Regenkorrekturen und -zeiten, Menuepause und Materialsymbole aktualisiert. Veroeffentlichung ueber GitHub master / Vercel.
 
 - **Mehrere Spielstaende (2026-11-08):** IndexedDB-Sammlung ueber `services/saves`, UI `SaveSlotsModal`, Zustand-Status `saveStore`. Bestehender Browserspielstand wird automatisch als eigener Slot uebernommen. Neues Spiel sichert zuerst den aktiven Slot und erstellt dann einen neuen; bei Fehler werden die vorherigen Stores wiederhergestellt. Sammlung enthaelt Spiel/Wetter, Spieler/Inventar/Wissen, Welt/Baustellen, Tagebuch, Tutorial sowie Craftingauftrag und Fehlversuche. Autosave alle 5 s sowie beim Verlassen des Tabs; manueller Save, benannte Kopien, Laden, Umbenennen, Loeschen inaktiver Slots und JSON-Export/Import. Laden validiert und wechselt den kompletten Arbeitsstand vor Reload; vorhandene Slots bleiben erhalten. Aktiven Slot erst nach Wechsel loeschbar. Arbeitsstand weiter lokal gespeichert, Sammlung in IndexedDB. Speicherfehler sichtbar; fehlgeschlagene Installation setzt Arbeitsdaten zurueck. Tests verwenden fake-indexeddb und pruefen Migration, Trennung, Kopien, Quotenfehler, Import und Laden. Browser-Sichtpruefung durch Computerzugriff blockiert.
@@ -115,7 +121,7 @@ src/
 │   └── phaser/                # Phaser-Integrationsschicht
 │       ├── GameManager.ts     # Haupt-Controller (Rendering, Input, Welt)
 │       ├── WorldGenerator.ts  # Prozedurale Weltgenerierung
-│       ├── ParticleManager.ts # Partikeleffekte
+│       ├── CampArt.ts         # Lagerbauten und Bauphasen
 │       └── SpriteFactory.ts   # Sprite-Erstellung
 ├── store/                     # Zustand-Stores
 │   ├── gameStore.ts           # Spielzustand (Zeit, Wetter, Phase)
@@ -176,11 +182,9 @@ Wissen wird durch Erleben freigeschaltet — **nicht durch Menüs**.
 - Craftingzeit –5% pro Level (max –45%)
 - Erfolgswahrscheinlichkeit: Basis 35%, +6%/Level (Feuerstein absplittern)
 
-### 4. Grübel-System
-- Trigger: Schlafen ≥6h + Lagerfeuer in der Nähe
-- Ablauf: Focus wählen → Materialien am nächsten Tag triggern Erkenntnisse → Knowledge-Flag frei
-- Focuses: Wasser, Nahrung, Werkzeuge, Unterkunft, Feuer, Gesundheit (locked), Jagd (locked), Lagerung (locked)
-- Definitionen: `src/data/ideas.ts`
+### 4. Entdeckungen
+- Erstfunde, hergestellte Materialien und gebaute Stationen schalten die frühen Baupläne und Rezepte frei.
+- Die Einblendungen bleiben im Journal unter „Entdeckungen“ nachlesbar.
 
 ### 5. Biome & Weltgenerierung
 Prozedurale Generierung in `src/services/phaser/WorldGenerator.ts`
@@ -242,7 +246,7 @@ LANGFRISTIG – Blockhütte → Schmelzofen → Eisenwerkzeuge → Medizin/Jagd/
 | Ackerbeet-Mechanik | ⏳ Baubar, kein Farming-Loop |
 | Spielziel / Endgame | ❌ Fehlt komplett |
 | Knochen / Tierhaut / Tierfett | ❌ Ressourcen ohne Rezepte |
-| SpriteFactory & ParticleManager | 🆕 Neue Dateien (noch nicht voll integriert) |
+| SpriteFactory | Gemeinsame Texturen für Weltressourcen |
 
 ---
 
@@ -265,7 +269,7 @@ LANGFRISTIG – Blockhütte → Schmelzofen → Eisenwerkzeuge → Medizin/Jagd/
 | Neue Ressource | `src/data/json/resources.json`, `src/data/resources.ts` |
 | Neue Baustruktur | `src/data/buildDefinitions.ts` |
 | Neue Knowledge-Flag | `src/data/knowledge.ts` |
-| Neue Idee/Grübeln | `src/data/ideas.ts` |
+| Neue Entdeckung | `src/data/discoveries.ts` |
 | Neuer Skill-Effekt | `src/types/skills.ts`, `src/services/game/CraftingSystem.ts` |
 | Rendering/Visuals | `src/services/phaser/GameManager.ts` |
 | Weltgenerierung | `src/services/phaser/WorldGenerator.ts` |

@@ -1,3 +1,4 @@
+import ResourceIcon from './ResourceIcon';
 import { usePlayerStore } from '../../store/playerStore';
 import type { EquipSlot } from '../../types';
 import { TOOL_MAX_DURABILITY } from '../../data/toolDurability';
@@ -17,15 +18,16 @@ export const EQUIPPABLE: Record<string, EquipSlot[]> = {
   torch:             ['leftHand', 'rightHand'],
   fishing_rod:       ['rightHand', 'leftHand'],
   // Belt (consumables for quick access)
-  water:             ['belt0', 'belt1', 'belt2'],
-  water_container:   ['belt0', 'belt1', 'belt2'],
-  herbal_remedy:     ['belt0', 'belt1', 'belt2'],
-  cooked_food:       ['belt0', 'belt1', 'belt2'],
-  cooked_fish_meal:  ['belt0', 'belt1', 'belt2'],
-  cooked_mushroom:   ['belt0', 'belt1', 'belt2'],
-  exotic_fruit:      ['belt0', 'belt1', 'belt2'],
-  mushroom:          ['belt0', 'belt1', 'belt2'],
-  food:              ['belt0', 'belt1', 'belt2'],
+  water:             ['belt0', 'belt1', 'belt2', 'belt3'],
+  water_container:   ['leftHand', 'rightHand'],
+  herbal_remedy:     ['belt0', 'belt1', 'belt2', 'belt3'],
+  cooked_food:       ['belt0', 'belt1', 'belt2', 'belt3'],
+  cooked_fish_meal:  ['belt0', 'belt1', 'belt2', 'belt3'],
+  cooked_mushroom:   ['belt0', 'belt1', 'belt2', 'belt3'],
+  exotic_fruit:      ['belt0', 'belt1', 'belt2', 'belt3'],
+  mushroom:          ['belt0', 'belt1', 'belt2', 'belt3'],
+  food:              ['belt0', 'belt1', 'belt2', 'belt3'],
+  ...Object.fromEntries(['coconut_water','dew_water','cooked_turtle','cooked_crab','cooked_boar','bandage','fever_tea','antiparasitic','smoked_meat','dried_fish','dried_fruit'].map(id=>[id,['belt0','belt1','belt2','belt3'] as EquipSlot[]])),
 };
 
 // Returns the first free slot from the preference list
@@ -90,7 +92,7 @@ function SlotBox({
         }`}
       >
         {item ? (
-          <span>{ITEM_ICON[item.resourceId] ?? '?'}</span>
+          <ResourceIcon id={item.resourceId} fallback={ITEM_ICON[item.resourceId]} />
         ) : (
           <span className="text-slate-600 text-xs">{locked ? '🔒' : '—'}</span>
         )}
@@ -124,7 +126,7 @@ export default function CharacterPanel() {
 
   return (
     <div className="bg-slate-800/90 border border-slate-700 rounded-xl p-2.5 w-36 select-none backdrop-blur-sm">
-      <div className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider mb-2 text-center">Ausrüstung</div>
+      <div className="text-slate-400 text-[10px] font-semibold uppercase tracking-wider mb-2 text-center"><ResourceIcon id="equipment" size={23} /> Ausrüstung</div>
 
       {/* Head */}
       <div className="flex justify-center mb-1.5">
@@ -152,7 +154,7 @@ export default function CharacterPanel() {
             <SlotBox
               key={i}
               label=""
-              item={eq.belt[i]}
+              item={eq.belt[i] ?? null}
               slotKey={`belt${i}` as EquipSlot}
               keybind={String(i + 1)}
               onUnequip={unequip}

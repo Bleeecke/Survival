@@ -4,7 +4,7 @@ export type { Skills, SkillId, Skill } from './skills';
 
 export type Direction = 'up' | 'down' | 'left' | 'right';
 
-export type EquipSlot = 'head' | 'chest' | 'legs' | 'leftHand' | 'rightHand' | `belt${0|1|2}`;
+export type EquipSlot = 'feet' | 'head' | 'chest' | 'legs' | 'leftHand' | 'rightHand' | `belt${0|1|2|3}`;
 
 export type ItemQuality = 'rough' | 'standard' | 'good';
 
@@ -21,12 +21,13 @@ export interface EquippedItem extends ItemCondition {
 }
 
 export interface Equipment {
+  feet?: EquippedItem | null;
   head:      EquippedItem | null;
   chest:     EquippedItem | null;
   legs:      EquippedItem | null;
   leftHand:  EquippedItem | null;
   rightHand: EquippedItem | null;
-  belt:      [EquippedItem | null, EquippedItem | null, EquippedItem | null];
+  belt:      [EquippedItem | null, EquippedItem | null, EquippedItem | null, (EquippedItem | null)?];
 }
 
 export interface PlayerStats {
@@ -49,6 +50,7 @@ export interface InventoryItem extends ItemCondition {
   resourceId: string;
   quantity: number;
   slot: number;
+  cell?: number;
   addedAt?: number; // game-time ms when item was first collected (for decay)
 }
 

@@ -315,4 +315,4 @@ Bei Umsetzung: betroffene Befund-ID verlinken, echten Prüfstand nennen und den 
 - [BuildMenu](src/components/game/BuildMenu.tsx), [GameManager](src/services/phaser/GameManager.ts): Bausichtbarkeit, Platzierung, Ressourcen, Wetter, Jagd/Farm/Angeln.
 - [Player-Store](src/store/playerStore.ts), [Journal-Store](src/store/journalStore.ts), [SleepModal](src/components/game/SleepModal.tsx): Wissen, Erfahrung, Tagebuch und Schlaf.
 - [TechbaumModal](src/components/game/TechbaumModal.tsx): derzeitige Anzeige.
-- [Ideen](src/data/ideas.ts), [Skills](src/types/skills.ts), [Haltbarkeit](src/data/toolDurability.ts), [Verderb](src/data/foodDecay.ts): Detailregeln bzw. vorhandene Daten.
+- [Entdeckungen](src/data/discoveries.ts), [Skills](src/types/skills.ts), [Haltbarkeit](src/data/toolDurability.ts), [Verderb](src/data/foodDecay.ts): Detailregeln bzw. vorhandene Daten.

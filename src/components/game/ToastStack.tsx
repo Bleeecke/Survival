@@ -3,9 +3,7 @@ import { SKILL_LABELS, type SkillId } from '../../types/skills';
 
 export default function ToastStack() {
   const skillToasts    = useNotificationStore(s => s.notifications);
-  const materialToasts = useNotificationStore(s => s.materialNotifications);
-
-  if (skillToasts.length === 0 && materialToasts.length === 0) return null;
+  if (skillToasts.length === 0) return null;
 
   return (
     <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none flex flex-col items-center gap-2">
@@ -36,21 +34,6 @@ export default function ToastStack() {
           </div>
         );
       })}
-
-      {/* Material discovery */}
-      {materialToasts.map((t) => (
-        <div
-          key={t.id}
-          className="max-w-xs px-4 py-2.5 rounded-xl bg-black/75 border border-amber-800/50 backdrop-blur-sm shadow-xl text-center"
-          style={{
-            opacity: t.fading ? 0 : 1,
-            transform: t.fading ? 'translateY(-4px)' : 'translateY(0)',
-            transition: 'opacity 0.8s ease, transform 0.8s ease',
-          }}
-        >
-          <p className="text-amber-200/90 text-xs leading-relaxed italic">„{t.text}"</p>
-        </div>
-      ))}
 
     </div>
   );

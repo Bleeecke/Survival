@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { KnowledgeFlag } from '../data/knowledge';
+import type { DiscoveryProgress } from '../data/discoveries';
 import rawEntries from '../data/json/journalEntries.json';
+import { usePlayerStore } from './playerStore';
 
 export interface JournalEntry {
   id: string;
@@ -16,6 +18,7 @@ export interface DiscoveryEntry {
   resourceId: string;
   text: string;
   discoveredAt: number;
+  source?: 'found' | 'crafted';
 }
 
 const ALL_ENTRIES: JournalEntry[] = rawEntries as JournalEntry[];
@@ -24,13 +27,14 @@ interface JournalStore {
   pending: JournalEntry[];
   accepted: JournalEntry[];
   discoveries: DiscoveryEntry[];
+  discoveryProgress: DiscoveryProgress | null;
   isOpen: boolean;
 
   openJournal: () => void;
   closeJournal: () => void;
   triggerJournalEvent: (eventId: string) => void;
   acceptEntry: (entryId: string) => void;
-  addDiscovery: (resourceId: string, text: string) => void;
+  addDiscovery: (entry: DiscoveryEntry) => void;
   hasUnread: () => boolean;
   reset: () => void;
 }
@@ -41,6 +45,7 @@ export const useJournalStore = create<JournalStore>()(
       pending: [],
       accepted: [],
       discoveries: [],
+      discoveryProgress: null,
       isOpen: false,
 
       openJournal: () => set({ isOpen: true }),
@@ -64,22 +69,18 @@ export const useJournalStore = create<JournalStore>()(
           pending: s.pending.filter(e => e.id !== entryId),
           accepted: [accepted, ...s.accepted],
         }));
-        import('./playerStore').then(({ usePlayerStore }) => {
-          usePlayerStore.getState().learnKnowledge(entry.grantsKnowledge);
-        });
+        usePlayerStore.getState().learnKnowledge(entry.grantsKnowledge);
       },
 
-      addDiscovery: (resourceId, text) => {
-        const already = get().discoveries.some(d => d.resourceId === resourceId);
+      addDiscovery: (entry) => {
+        const already = get().discoveries.some(d => d.resourceId === entry.resourceId);
         if (already) return;
-        set(s => ({
-          discoveries: [{ resourceId, text, discoveredAt: Date.now() }, ...s.discoveries],
-        }));
+        set(s => ({ discoveries: [entry, ...s.discoveries] }));
       },
 
       hasUnread: () => get().pending.length > 0,
 
-      reset: () => set({ pending: [], accepted: [], discoveries: [], isOpen: false }),
+      reset: () => set({ pending: [], accepted: [], discoveries: [], discoveryProgress: { stations: [], ideas: [] }, isOpen: false }),
     }),
     { name: 'survival-journal-save' }
   )

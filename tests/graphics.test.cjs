@@ -4,10 +4,36 @@ const { ArtGraphics } = require('../scripts/art-graphics.cjs');
 const { drawTerrain, drawTerrainEdges, isLowShore, TERRAIN_COLORS } = require('../src/services/phaser/TerrainArt.ts');
 const { drawResourceArt, RESOURCE_ART_TYPES } = require('../src/services/phaser/ResourceArt.ts');
 const { SpriteFactory } = require('../src/services/phaser/SpriteFactory.ts');
+const { advancePlayerMotion, drawPlayerArt, STILL_PLAYER } = require('../src/services/phaser/PlayerArt.ts');
+const { drawCamp, drawConstruction } = require('../src/services/phaser/CampArt.ts');
 const { collectCliffEdges, connectCliffEdges, cliffSurface, drawCliffs } = require('../src/services/phaser/CliffArt.ts');
 const fs = require('node:fs');
 const ts = require('typescript');
 const { buildTrails, drawTrails } = require('../src/services/phaser/TrailArt.ts');
+
+test('player gait follows distance, blends to a stop and draws each facing and activity within its footprint', () => {
+  const walk = advancePlayerMotion(STILL_PLAYER, 8, false, false, 80);
+  const sprint = advancePlayerMotion(walk, 4, true, false, 20);
+  const stop = advancePlayerMotion(sprint, 0, false, true, 80);
+  assert.ok(walk.phase > 0 && walk.walk > 0 && walk.run === 0);
+  assert.ok(sprint.phase > walk.phase && sprint.run > 0);
+  assert.equal(stop.phase, sprint.phase);
+  assert.ok(stop.walk > 0 && stop.walk < sprint.walk && stop.work > 0);
+  const poses = [
+    { motion: STILL_PLAYER }, { motion: walk }, { motion: sprint }, { motion: stop },
+    { motion: STILL_PLAYER, gather: 0.5 }, { motion: walk, carry: true },
+    { motion: STILL_PLAYER, rise: 0 }, { motion: STILL_PLAYER, rise: 0.6 },
+  ];
+  for (const direction of ['down', 'up', 'left', 'right']) {
+    const renders = poses.map(pose => {
+      const graphics = new ArtGraphics();
+      drawPlayerArt(graphics, 32, 32, { direction, time: 190, ...pose });
+      assert.ok(graphics.bounds.every(([x, y]) => x >= 12 && x <= 52 && y >= 12 && y <= 52), direction);
+      return graphics.svg(64, 64);
+    });
+    assert.equal(new Set(renders).size, poses.length);
+  }
+});
 
 test('subtle trails connect water to ramps without crossing blockers or unmarked cliffs', () => {
   const tiles = Array.from({ length: 14 }, (_, y) => Array.from({ length: 14 }, (_, x) => ({
@@ -100,7 +126,7 @@ test('leaf bedding stays below the player from north, south and on the same tile
   const cls = ast.statements.find(ts.isClassDeclaration);
   const methods = cls.members.filter(m => ['createStructureObject', 'objectDepth'].includes(m.name?.getText(ast))).map(m => m.getText(ast));
   const js = ts.transpileModule(`class Preview { ${methods.join('\n')} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const preview = new Function('TS', `${js}; return new Preview();`)(32);
+  const preview = new Function('TS', 'paintStructure', `${js}; return new Preview();`)(32, () => false);
   Object.assign(preview, {
     scene: { add: { graphics: () => ({ setDepth(depth) { this.depth = depth; }, setData() {} }) } },
     structureObjects: new Map(), drawStructure() {},
@@ -113,6 +139,22 @@ test('leaf bedding stays below the player from north, south and on the same tile
     preview.createStructureObject({ id: 'shelter', type: 'palm_shelter', x: 5, y });
     assert.ok(preview.structureObjects.get('shelter').depth > (y - 1) * 1000 + 3, 'upright shelters still occlude a player behind them');
   }
+});
+
+test('camp artwork keeps each footprint and uses the same shelter and bedding shapes during construction', () => {
+  for (const [type, tiles] of [['sleeping_spot', 1], ['bed', 1], ['campfire', 1], ['arbeitsplatz', 1], ['palm_shelter', 2], ['wooden_shelter', 3], ['log_cabin', 4]]) {
+    const finished = new ArtGraphics();
+    const staged = new ArtGraphics();
+    assert.equal(drawCamp(finished, type, 32, 94, 32, tiles), true);
+    drawConstruction(staged, 32, 64, tiles * 32, 32, 1, false, type);
+    assert.deepEqual(staged.parts.slice(0, finished.parts.length), finished.parts, type);
+    for (const [x, y] of finished.bounds) {
+      assert.ok(x >= 27 && x <= 32 + tiles * 32 + 5 && y <= 94 + 5, `${type}: ${x},${y}`);
+    }
+  }
+  const narrow = new ArtGraphics();
+  drawCamp(narrow, 'log_cabin', 32, 94, 32, 1);
+  assert.ok(narrow.bounds.every(([x]) => x >= 28 && x <= 68), 'saved narrow cabins use their actual width');
 });
 
 test('landmark trees remain at least three times taller than ordinary wood trees', () => {
@@ -301,9 +343,10 @@ test('pause freezes the complete world update and survives returning to the brow
   const state = { isPaused: true, phase: 'playing' };
   const doc = { hidden: false };
   const preview = new Function('useGameStore', 'document', `${js}; return new Preview();`)({ getState: () => state }, doc);
-  let resumed = 0, paused = 0, worldUpdates = 0;
+  let resumed = 0, paused = 0, worldUpdates = 0, quiet = 0;
   Object.assign(preview, {
     scene: {}, skipFrames: 0, updateConstructionArt() {},
+    sounds: { quiet() { quiet++; } },
     updateWorldVisibility() { worldUpdates++; },
     game: { loop: { sleep() {}, wake() {}, resetDelta() {} } },
     gameLoop: { pause() { paused++; }, resume() { resumed++; } },
@@ -315,6 +358,7 @@ test('pause freezes the complete world update and survives returning to the brow
   doc.hidden = false;
   preview.onVisibilityChange();
   assert.equal(paused, 1);
+  assert.equal(quiet, 1);
   assert.equal(resumed, 0, 'tab return must preserve the open pause menu');
   state.isPaused = false;
   preview.onVisibilityChange();
@@ -430,4 +474,223 @@ test('legacy rain schedules get a persisted clock time instead of an afternoon w
   assert.ok(scheduled >= 1200000 && scheduled < 1800000);
   preview.updateWeather(100);
   assert.equal(state.nextRainAt, scheduled);
+});
+
+test('awakening reveals the beach continuously and completes in the gameplay pose', () => {
+  const { awakeningFrame, INTRO_MS } = require('../src/services/game/awakening.ts');
+  let prev = awakeningFrame(0);
+  assert.equal(prev.cover, 1);
+  assert.equal(prev.rise, 0);
+  for (let ms = 1; ms <= INTRO_MS; ms++) {
+    const frame = awakeningFrame(ms);
+    for (const key of ['blur', 'closeup', 'cover', 'vignette']) {
+      assert.ok(frame[key] <= prev[key] && frame[key] >= 0);
+      assert.ok(prev[key] - frame[key] < 0.005);
+    }
+    assert.ok(frame.rise >= prev.rise && frame.rise <= 1);
+    assert.equal(frame.first * frame.second, 0);
+    prev = frame;
+  }
+  assert.deepEqual(prev, { cover: 0, blur: 0, closeup: 0, rise: 1, first: 0, second: 0, vignette: 0 });
+});
+
+test('beach camp uses ordinary walkable tiles and unoccupied building footprints', () => {
+  const { beachCamp } = require('../src/services/phaser/beachCamp.ts');
+  const w = beachCamp();
+  assert.ok(w.tileMap[w.spawnY][w.spawnX].walkable);
+  const occupied = new Set(w.resources.map(r => [r.x, r.y].join(',')));
+  occupied.add([w.spawnX, w.spawnY].join(','));
+  for (const s of w.structures) for (let dx=0; dx<(s.width ?? 1); dx++) {
+    const key = [s.x+dx, s.y].join(',');
+    assert.ok(w.tileMap[s.y][s.x+dx].walkable);
+    assert.ok(!occupied.has(key));
+    occupied.add(key);
+  }
+  assert.ok(w.structures.some(s => s.type === 'campfire' && s.fuel > 0));
+});
+
+test('rendered camp art follows depth and cleans up its sprite on removal', () => {
+  const { paintStructure } = require('../src/services/phaser/IslandCamp.ts');
+  let remove, removed = false;
+  const sprite = { setOrigin(){return this}, setScale(){return this}, setDepth(d){ this.depth=d; return this }, destroy(){removed=true} };
+  const g = { depth:101, fillStyle(){}, fillEllipse(){}, once(event, fn){assert.equal(event,'destroy');remove=fn},
+    scene:{textures:{exists:()=>true,get:()=>({has:()=>true})},add:{image:()=>sprite}} };
+  assert.equal(paintStructure(g,'palm_shelter',10,20),true);
+  assert.ok(sprite.depth > g.depth && sprite.depth < g.depth+1);
+  remove();
+  assert.ok(removed);
+  assert.equal(paintStructure(g,'water_container',10,20),false);
+});
+
+test('hillside preview starts below an actual two-tile uphill crossing', () => {
+  const { beachCamp } = require('../src/services/phaser/beachCamp.ts');
+  const w = beachCamp(true);
+  const x = w.spawnX, y = w.spawnY;
+  const paths = collectCliffEdges(w.tileMap, x-2,y-3,x+3,y).filter(e => e.ramp && e.side===2);
+  assert.deepEqual(paths.map(e => e.x), [x,x+1]);
+  assert.ok(paths.every(e => e.y===y-2 && e.difference===1));
+  assert.ok(w.tileMap[y][x].walkable);
+  assert.ok(!w.resources.some(r => r.x===x && r.y<=y && r.y>=y-2));
+});
+
+test('island sound selects footsteps, limits tool cadence and fades with distance, night and pause', () => {
+  const source = fs.readFileSync(require.resolve('../src/services/game/IslandAudio.ts'), 'utf8');
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const { IslandAudio, stepFor } = new Function('require','exports',js+';return exports;')(()=>({}),{});
+  assert.equal(stepFor('beach',false),'sand');
+  assert.equal(stepFor('dense_jungle',false),'leaves');
+  assert.equal(stepFor('forest',true),'grass');
+  const audio = new IslandAudio();
+  const param = () => ({ setTargetAtTime(v){this.value=v} });
+  audio.output={context:{currentTime:0},gain:param()};
+  for (const key of ['sea','forest','night','fire']) audio.channels.set(key,{gain:{gain:param()},pan:{pan:param()}});
+  const level = key => audio.channels.get(key).gain.gain.value;
+  const world = { tileMap:[], structures:[{type:'campfire',fuel:2,x:1,y:0}] };
+  audio.update(0,world,0,0,1,0,false);
+  assert.ok(level('sea')>0 && level('fire')>0 && level('forest')>0 && level('night')===0);
+  audio.update(500,world,15,0,0,1,false);
+  assert.ok(level('sea')===0 && level('fire')===0 && level('forest')===0 && level('night')>0);
+  audio.quiet();
+  assert.equal(audio.output.gain.value,0);
+  const hits=[];
+  audio.play = a => hits.push(a);
+  for (const t of [0,20,50,1000]) audio.work(t,true,'palm_shelter');
+  audio.work(2000,false,'flint_knife');
+  assert.deepEqual(hits,['hammer','hammer','stone']);
+});
+
+const { GroundCollision } = require('../src/services/phaser/GroundCollision.ts');
+
+function testGround(resources = [], structures = []) {
+  const tileMap = Array.from({length:9}, () => Array.from({length:9}, () => ({walkable:true, elevation:1})));
+  const world = { width:9, tileMap, resources, structures };
+  const collision = new GroundCollision();
+  collision.rebuild(world);
+  return { collision, world };
+}
+
+test('trunks stop fast crossings, allow sliding and let an overlapping save escape', () => {
+  const { collision } = testGround([{type:'palm_tree', x:4, y:4, quantity:1}]);
+  const stop = collision.move({x:144,y:220},0,-160);
+  assert.ok(stop.y >= 158 && stop.y <= 160);
+  const slide = collision.move(stop,35,-20);
+  assert.ok(slide.x > 170 && slide.y < stop.y);
+  assert.equal(collision.move({x:144,y:147},0,50).y,197);
+});
+
+test('shelter walls span multiple tiles and vanish when dismantled', () => {
+  const { collision, world } = testGround([], [{type:'palm_shelter',x:4,y:4}]);
+  for (const x of [144,176]) assert.equal(collision.move({x,y:200},0,-100).y,160);
+  world.structures = [{type:'sleeping_spot',x:4,y:4}];
+  collision.rebuild(world);
+  assert.equal(collision.move({x:144,y:200},0,-100).y,100);
+});
+
+test('pass through pickups and gaps between trunks but stop at rocks', () => {
+  const { collision } = testGround([
+    {type:'wood',x:3,y:4,quantity:1}, {type:'wood',x:4,y:4,quantity:1},
+    {type:'pebbles',x:4,y:5,quantity:1}, {type:'stone',x:4,y:2,quantity:4,maxQuantity:4}
+  ]);
+  assert.equal(collision.move({x:128,y:212},0,-100).y,112);
+  assert.ok(collision.move({x:144,y:112},0,-90).y >= 95);
+});
+
+test('respect shore, map bounds and uphill ramps even on a long frame', () => {
+  const { collision, world } = testGround();
+  const up = () => collision.move({x:144,y:200},0,-100).y;
+  world.tileMap[4][4].elevation = 2;
+  assert.ok(up() >= 165);
+  world.tileMap[4][4].isRamp = true;
+  assert.equal(up(),100);
+  world.tileMap[4][4].walkable = false;
+  assert.ok(up() >= 165);
+  assert.ok(collision.move({x:100,y:100},-200,0).x >= 5);
+});
+
+const { castawayFrame } = require('../src/services/phaser/IslandActors.ts');
+const { harvestArt } = require('../src/services/phaser/IslandFlora.ts');
+
+test('castaway uses 24 distinct steps per gait, mirrored diagonals and phase-aware stops', () => {
+  for (const run of [0,1]) {
+    const frames = new Set();
+    for (let i=0;i<24;i++) {
+      const motion = {phase:i/24, walk:1, run, work:0};
+      const right = castawayFrame(Math.PI/4,motion,0,0);
+      const left = castawayFrame(-Math.PI/4,motion,0,0);
+      assert.equal(right.row,1);
+      assert.deepEqual(left,{...right,flip:true});
+      assert.equal(right.frame,i+24*run);
+      frames.add(right.frame);
+    }
+    assert.equal(frames.size,24);
+  }
+  for (let i=0;i<8;i++) {
+    const view = castawayFrame((i-4)*Math.PI/4,STILL_PLAYER,0,0);
+    assert.equal(view.row,Math.abs(i-4));
+    assert.equal(view.frame,48);
+  }
+  const stop = phase => castawayFrame(0,{...STILL_PLAYER,phase,walk:.6},0,0).frame;
+  assert.notEqual(stop(0),stop(.5));
+  assert.ok(stop(.99)>=64 && stop(.99)<112);
+});
+
+test('fruit and berry clusters stay attached as stock falls, and bare palms keep no harvest layers', () => {
+  for (const type of ['exotic_fruit','berry_bush']) {
+    const anchors = harvestArt(type,0,4).anchors;
+    assert.notDeepEqual(anchors,harvestArt(type,1,4).anchors);
+    for(let i=4;i>=0;i--) assert.deepEqual(harvestArt(type,0,i).anchors,anchors.slice(0,i));
+  }
+  assert.equal(harvestArt('palm_tree',1,5).nuts,4);
+  for (let i=3;i>=0;i--) assert.equal(harvestArt('palm_tree',1,i).nuts,i);
+  assert.ok(harvestArt('palm_tree',1,3).fronds>harvestArt('palm_tree',1,1).fronds);
+  assert.equal(harvestArt('palm_tree',1,0).fronds,0);
+});
+
+test('pickup paths walk round a hut and reject a separated shore', () => {
+  const {collision,world}=testGround([],[{type:'palm_shelter',x:3,y:4,width:3}]);
+  const start={x:144,y:240},target={x:4,y:2};
+  const route=collision.approach(start,target);
+  assert.ok(route && route.length>1);
+  let p=start;
+  for (const q of route) {
+    p=collision.move(p,q.x-p.x,q.y-p.y);
+    assert.ok(Math.hypot(p.x-q.x,p.y-q.y)<.2);
+  }
+  assert.ok(Math.hypot(p.x-144,p.y-80)<=32);
+  for(const tile of world.tileMap[3])tile.walkable=false;
+  assert.equal(collision.approach(start,target),null);
+  assert.deepEqual(collision.approach({x:144,y:89},target),[]);
+});
+
+test('pickup markers exclude standing trees and depleted materials, and identify broken items',()=>{
+  const {looseItem,lootColor}=require('../src/services/phaser/IslandLoot.ts');
+  assert.equal(looseItem({type:'palm_tree',quantity:1}),false);
+  assert.equal(looseItem({type:'sticks',quantity:0}),false);
+  assert.equal(looseItem({type:'flint',quantity:1}),true);
+  assert.notEqual(lootColor({resourceId:'stone_axe',durability:0}),lootColor({resourceId:'stone_axe',durability:3}));
+});
+
+test('canopy checks leaf pixels, fades for 250 ms and restores the original texture',()=>{
+  const {Canopy}=require('../src/services/phaser/Canopy.ts');
+  const canopy=new Canopy();
+  const data=new Uint8ClampedArray(100*160*4);
+  const art={width:100,height:160,getContext:()=>({getImageData:()=>({data})})};
+  const source={key:'original',getSourceImage:()=>art};
+  const noop=()=>{};
+  const ctx={clearRect:noop,drawImage:noop,save:noop,beginPath:noop,rect:noop,clip:noop,translate:noop,scale:noop,
+    createRadialGradient:()=>({addColorStop:noop}),fillRect:noop,restore:noop};
+  let removed=false;
+  const temp={key:'temp',context:ctx,refresh:noop,manager:{remove:()=>{removed=true}}};
+  const tree={x:100,y:140,displayHeight:160,displayWidth:100,originX:.5,originY:1,scaleX:1,
+    scene:{textures:{createCanvas:()=>temp}},texture:source,setTexture(key){this.texture=key==='temp'?temp:source}};
+  canopy.reveal(tree,100,60,125);
+  assert.equal(tree.texture,source);
+  data.fill(255);
+  canopy.reveal(tree,100,60,125);
+  assert.equal(ctx.globalAlpha,.16);
+  canopy.reveal(tree,100,60,125);
+  assert.equal(ctx.globalAlpha,.32);
+  canopy.reveal(tree,100,120,250);
+  assert.equal(tree.texture,source);
+  assert.ok(removed);
 });

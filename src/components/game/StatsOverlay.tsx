@@ -18,11 +18,11 @@ function StatRow({ icon, label, pct, barColor, warn }: {
   icon: string; label: string; pct: number; barColor: string; warn?: boolean;
 }) {
   return (
-    <div className="flex items-center gap-2 flex-1">
-      <span className="text-sm w-5 text-center leading-none">{icon}</span>
-      <div className="flex flex-col gap-0.5 flex-1">
+    <div className="flex items-center gap-1 flex-1">
+      <span className="hidden @[440px]:block text-sm w-5 text-center leading-none">{icon}</span>
+      <div className="flex flex-col gap-0.5 flex-1 min-w-0">
         <div className="flex justify-between items-baseline">
-          <span className={`font-semibold leading-none ${warn ? 'text-red-400' : 'text-slate-200'}`} style={{ fontSize: 10 }}>
+          <span className={`truncate font-semibold leading-none ${warn ? 'text-red-400' : 'text-slate-200'}`} style={{ fontSize: 10 }}>
             {label}
           </span>
           <span className={`tabular-nums leading-none ${warn ? 'text-red-400' : 'text-slate-400'}`} style={{ fontSize: 10 }}>
@@ -57,25 +57,19 @@ export default function StatsOverlay() {
   const tempWarn    = temperature < 30 || temperature > 70;
 
   return (
-    <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 pointer-events-none select-none"
-         style={{ width: 'min(820px, 86vw)' }}>
+    <div className="absolute top-3 left-[202px] right-[106px] mx-auto max-w-[860px] @container z-10 pointer-events-none select-none">
       <div className="bg-black/70 border border-slate-700/60 rounded-xl px-4 py-2 backdrop-blur-sm">
-        <div className="flex items-center gap-3">
+        <div className="grid grid-cols-3 gap-x-4 gap-y-2 @[790px]:grid-cols-6 pr-16">
 
           <StatRow icon="❤️" label="Gesundheit" pct={stats.health} barColor={healthColor} warn={stats.health < 20} />
-          <div className="w-px self-stretch bg-slate-600/50" />
           <StatRow icon="⚡" label="Ausdauer" pct={stats.stamina} barColor="bg-blue-500" />
-          <div className="w-px self-stretch bg-slate-600/50" />
           <StatRow icon="🍖" label={HUNGER_LABEL(hunger)} pct={100 - hunger} barColor={HUNGER_COLOR(hunger)} warn={hunger > 80} />
-          <div className="w-px self-stretch bg-slate-600/50" />
           <StatRow icon="💧" label={THIRST_LABEL(thirst)} pct={100 - thirst} barColor={THIRST_COLOR(thirst)} warn={thirst > 75} />
-          <div className="w-px self-stretch bg-slate-600/50" />
           <StatRow icon="😴" label={FATIGUE_LABEL(fatigue)} pct={100 - fatigue} barColor={FATIGUE_COLOR(fatigue)} warn={fatigue > 75} />
-          <div className="w-px self-stretch bg-slate-600/50" />
           <StatRow icon="🌡️" label={TEMP_LABEL(temperature)} pct={temperature} barColor={TEMP_COLOR(temperature)} warn={tempWarn} />
 
           {/* Weather badge */}
-          <div className="flex-shrink-0 flex flex-col items-center gap-0.5 pl-1">
+          <div className="absolute top-1/2 -translate-y-1/2 right-2 w-14 text-center flex flex-col items-center gap-0.5">
             <span className="text-base leading-none">{meta.icon}</span>
             <span className={`text-[9px] font-semibold leading-none ${meta.color}`}>{meta.label}</span>
           </div>

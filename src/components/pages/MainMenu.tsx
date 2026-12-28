@@ -1,8 +1,10 @@
+import ResourceIcon from '../game/ResourceIcon';
 import { createNewGame, saveCurrent } from '../../services/saves/saveManager';
-import { useCraftingStore } from '../../store/craftingStore';
 import { useJournalStore } from '../../store/journalStore';
+import { useCraftingStore } from '../../store/craftingStore';
+import { useNotificationStore } from '../../store/notificationStore';
 import SaveSlotsModal from './SaveSlotsModal';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useGameStore } from '../../store/gameStore';
 import { usePlayerStore } from '../../store/playerStore';
 import { useWorldStore } from '../../store/worldStore';
@@ -32,7 +34,7 @@ export default function MainMenu() {
   const resetTutorial   = useTutorialStore(s => s.resetTutorial);
   const hasSave         = !!useWorldStore(s => s.world);
 
-  const handleNewGame = async () => {
+  const handleNewGame = async (camp = false, hillside = false, harvest = false, pack = false) => {
     if (creating) return;
     setCreating(true);
     let world;
@@ -40,7 +42,7 @@ export default function MainMenu() {
       const text = islandSeed.trim();
       if (text && !/^\d+$/.test(text)) throw new Error('Bitte einen nichtnegativen ganzzahligen Seed eingeben oder das Feld leer lassen.');
       const seed = text ? Number(text) : Math.floor(Math.random() * 1_000_000);
-      world = new WorldGenerator().generate(seed, islandSettings);
+      world = camp ? (await import('../../services/phaser/beachCamp')).beachCamp(hillside, harvest) : new WorldGenerator().generate(seed, islandSettings);
       setGenerationError('');
     } catch (error) {
       setGenerationError(error instanceof Error ? error.message : 'Die Insel konnte nicht erstellt werden.');
@@ -48,24 +50,50 @@ export default function MainMenu() {
       return;
     }
     try {
-      await createNewGame(saveName, () => {
+      await createNewGame(hillside ? 'Aufgang' : harvest ? 'Ernte' : pack ? 'Inventar' : camp ? 'Strandlager' : saveName, () => {
         resetGame();
         useCraftingStore.setState({ job: null, failures: {}, message: '' });
-        useJournalStore.getState().reset();
         resetPlayer();
         resetWorld();
         resetTutorial();
+        useTutorialStore.getState().dismissIntro();
         initPlayer('Player');
         initializeWorld(world);
         usePlayerStore.getState().movePlayer(world.spawnX, world.spawnY);
         const skipIntro = useGameStore.getState().devMode;
-        useGameStore.getState().setIsNewGame(!skipIntro);
+        useGameStore.getState().setIsNewGame(!skipIntro && !camp);
+        if (camp) {
+          useTutorialStore.getState().skipTutorial();
+          usePlayerStore.getState().setDirection('up');
+          for (const id of ['sticks', 'palm_leaf', 'flint', 'pebbles']) usePlayerStore.getState().addToInventory(id, 3);
+          if (pack) {
+            const player = usePlayerStore.getState();
+            player.addToInventory('stone_axe',1);
+            player.equip('rightHand','stone_axe');
+            player.addToInventory('water',1);
+            player.equip('belt0','water');
+            for (const id of ['rope','coconut','food','shells']) player.addToInventory(id,id==='coconut'?1:3);
+          }
+          if (harvest) usePlayerStore.getState().addToInventory('stone_axe', 1);
+          // Existing camp knowledge is loaded silently like a restored island.
+          useJournalStore.setState({ discoveryProgress: null });
+        }
       });
+      useNotificationStore.setState({ discoveryNotices: [] });
       setPhase('playing');
     } catch (error) {
       setGenerationError(error instanceof Error ? error.message : 'Spielstand konnte nicht erstellt werden.');
     } finally { setCreating(false); }
   };
+
+  const started = useRef(false);
+  useEffect(() => {
+    const query = new URLSearchParams(location.search);
+    if (started.current || !(query.has('lager') || query.has('hang') || query.has('ernte') || query.has('inventar'))) return;
+    started.current = true;
+    if(!query.has('inventar')) history.replaceState(null, '', location.pathname);
+    void handleNewGame(true, query.has('hang'), query.has('ernte'), query.has('inventar'));
+  });
 
   const handleLoadGame = () => {
     useGameStore.getState().setIsNewGame(false);
@@ -73,17 +101,17 @@ export default function MainMenu() {
   };
 
   return (
-    <div className="flex flex-col items-center justify-center w-full min-h-screen py-8 bg-gradient-to-b from-slate-900 to-slate-800">
-      <div className="text-center">
-        <h1 className="text-6xl font-bold text-white mb-2">Survival</h1>
-        <p className="text-xl text-slate-400 mb-1">Explore. Gather. Survive.</p>
+    <div className="island-home">
+      <div className="home-panel">
+        <h1>Survival</h1>
+        <p className="home-subtitle">Gestrandet</p>
 
         {/* Version badge */}
         <button
           onClick={() => setShowChangelog(v => !v)}
-          className="text-slate-500 hover:text-slate-300 text-xs mb-10 transition-colors"
+          className="text-slate-500 hover:text-slate-300 text-xs mb-6 transition-colors"
         >
-          v{CURRENT_VERSION} · {CURRENT_DATE} · Changelog {showChangelog ? '▲' : '▼'}
+          v{CURRENT_VERSION} · {CURRENT_DATE} · Änderungen {showChangelog ? '▲' : '▼'}
         </button>
 
         {/* Changelog panel */}
@@ -113,7 +141,7 @@ export default function MainMenu() {
           </div>
         )}
 
-        <div className="flex flex-col items-center gap-4">
+        <div className="home-actions">
           <IslandSettingsPanel settings={islandSettings} onChange={setIslandSettings} seed={islandSeed} onSeedChange={setIslandSeed} />
           {generationError && <p role="alert" className="max-w-sm text-sm text-red-300">{generationError}</p>}
           <label className="flex w-56 flex-col gap-1 text-left text-sm text-slate-300">
@@ -122,10 +150,10 @@ export default function MainMenu() {
           </label>
           <button
             disabled={creating || !saveName.trim()}
-            onClick={handleNewGame}
+            onClick={() => handleNewGame()}
             className="w-56 py-3 bg-green-700 hover:bg-green-600 text-white font-bold rounded-xl transition-colors text-lg"
           >
-            {creating ? 'Wird erstellt ...' : 'Neues Spiel'}
+            <ResourceIcon id="compass" size={36} />{creating ? 'Wird erstellt ...' : 'Neues Spiel'}
           </button>
 
           <button
@@ -137,24 +165,22 @@ export default function MainMenu() {
                 : 'bg-slate-700 text-slate-500 cursor-not-allowed'
             }`}
           >
-            Weiterspielen
+            <ResourceIcon id="inventory" size={34} /> Weiterspielen
           </button>
 
           <button disabled={creating} onClick={() => { void saveCurrent().then(() => setShowSaves(true)).catch(error => setGenerationError(String(error))); }} className="w-56 rounded-xl bg-blue-900 py-3 text-lg font-bold text-white hover:bg-blue-800">
-            Spielstände laden
+            <ResourceIcon id="journal" size={34} /> Spielstände laden
           </button>
 
           <button
             onClick={() => setShowOptions(true)}
             className="w-56 py-3 bg-slate-700 hover:bg-slate-600 text-slate-300 font-bold rounded-xl transition-colors text-lg"
           >
-            ⚙️ Optionen
+            <ResourceIcon id="build" size={34} /> Optionen
           </button>
         </div>
 
-        {!hasSave && (
-          <p className="text-slate-600 text-sm mt-4">No save found</p>
-        )}
+
       </div>
 
       {showSaves && <SaveSlotsModal onClose={() => setShowSaves(false)} />}

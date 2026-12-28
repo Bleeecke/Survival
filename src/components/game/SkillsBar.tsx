@@ -1,9 +1,10 @@
+import ResourceIcon from './ResourceIcon';
 import { usePlayerStore } from '../../store/playerStore';
 import { SKILL_IDS, SKILL_LABELS, SKILL_DESCRIPTIONS, DEFAULT_SKILLS } from '../../types/skills';
 
 const SKILL_ICONS: Record<string, string> = {
-  survival: '🔥', crafting: '🔨', building: '🏠', naturelore: '🌿',
-  hunting: '🏹', cooking: '🍖', medicine: '🩹', body: '🏃',
+  survival:'campfire', crafting:'build', building:'palm_shelter', naturelore:'herbs',
+  hunting:'stone_spear', cooking:'cooked_boar', medicine:'bandage', body:'equipment',
 };
 
 function levelLabel(level: number): string {
@@ -34,13 +35,13 @@ function barColor(level: number): string {
 export default function SkillsBar() {
   const skills = usePlayerStore(s => s.player.skills ?? DEFAULT_SKILLS);
 
-  const rows = [SKILL_IDS.slice(0, 4), SKILL_IDS.slice(4)];
+  const rows = [SKILL_IDS];
 
   return (
-    <div className="space-y-1.5 select-none">
-      <div className="text-slate-500 text-xs uppercase tracking-widest mb-1">Fähigkeiten</div>
+    <details className="space-y-1.5 select-none">
+      <summary className="cursor-pointer text-amber-100 text-xs uppercase tracking-widest">Fähigkeiten</summary>
       {rows.map((row, ri) => (
-        <div key={ri} className="grid grid-cols-4 gap-2">
+        <div key={ri} className="grid grid-cols-2 gap-x-4 gap-y-2">
           {row.map(id => {
             const skill = skills[id];
             const xpNeeded = skill.level * 20;
@@ -48,15 +49,15 @@ export default function SkillsBar() {
             return (
               <div key={id} title={`${SKILL_DESCRIPTIONS[id]} · ${skill.xp}/${xpNeeded} XP · ${["crafting", "building", "survival", "cooking", "medicine", "hunting"].includes(id) ? Math.min(45, (skill.level - 1) * 5) + "% kürzere zugeordnete Herstellungszeit" : "Erfahrung durch passende Tätigkeiten"}`} className="flex flex-col gap-0.5">
                 <div className="flex items-center gap-1">
-                  <span className="leading-none" style={{ fontSize: 11 }}>{SKILL_ICONS[id]}</span>
-                  <span className="text-slate-300 truncate leading-none" style={{ fontSize: 9 }}>
+                  <ResourceIcon id={SKILL_ICONS[id]} size={18} />
+                  <span className="text-slate-300 truncate leading-none" style={{ fontSize: 11 }}>
                     {SKILL_LABELS[id].split(' ')[0]}
                   </span>
-                  <span className={`ml-auto font-bold leading-none ${levelColor(skill.level)}`} style={{ fontSize: 9 }}>
+                  <span className={`ml-auto font-bold leading-none ${levelColor(skill.level)}`} style={{ fontSize: 11 }}>
                     {skill.level}
                   </span>
                 </div>
-                <span className={`leading-none ${levelColor(skill.level)}`} style={{ fontSize: 8 }}>
+                <span className={`leading-none ${levelColor(skill.level)}`} style={{ fontSize: 10 }}>
                   {levelLabel(skill.level)}
                 </span>
                 <div className="w-full bg-slate-700 rounded-full overflow-hidden" style={{ height: 3 }}>
@@ -70,6 +71,6 @@ export default function SkillsBar() {
           })}
         </div>
       ))}
-    </div>
+    </details>
   );
 }

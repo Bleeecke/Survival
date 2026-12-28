@@ -1,3 +1,16 @@
+import { Canopy } from './Canopy';
+import { IslandLoot, looseItem, lootName, type Find } from './IslandLoot';
+import { itemCondition } from '../game/inventory';
+import { GroundCollision } from './GroundCollision';
+import type { WorldState } from '../../types/world';
+import { Howler, Howl } from 'howler';
+import { musicManager } from '../MusicManager';
+import { Surf } from './Surf';
+import { preloadTerrain } from './IslandSurface';
+import { bird, drawBeachAnimal, drawCastaway, drawWildBoar, preloadActors, showActor } from './IslandActors';
+import { floraTexture, preloadFlora } from './IslandFlora';
+import { paintStructure } from './IslandCamp';
+import { awakeningFrame, INTRO_MS, useIntroClock } from '../game/awakening';
 import { randomRainDuration, nextRainTime } from '../../utils/rain';
 import { buildTrails, drawTrails, type TrailSegment } from './TrailArt';
 import { findSite, expansionTarget, planConstruction } from '../game/ConstructionSystem';
@@ -7,6 +20,7 @@ import { drawCamp, drawConstruction } from './CampArt';
 import { SpriteFactory } from './SpriteFactory';
 import { drawResourceArt } from './ResourceArt';
 import { drawTreeArt } from './TreeArt';
+import { advancePlayerMotion, drawPlayerArt, STILL_PLAYER } from './PlayerArt';
 import { drawTerrain, drawTerrainEdges, artHash } from './TerrainArt';
 import { canPlaceBuilding } from '../game/BuildingSystem';
 import { useCraftingStore } from '../../store/craftingStore';
@@ -19,7 +33,7 @@ import { WORLD_CONFIG, DAY_DURATION_MS } from '../../data/worldConfig';
 import { restoreWorld } from './restoreWorld';
 import { RAIN_KNOWLEDGE_GRANTS } from '../../data/knowledge';
 import { useTutorialStore } from '../../store/tutorialStore';
-import { FootstepAudio } from '../game/FootstepAudio';
+import { IslandAudio, stepFor } from '../game/IslandAudio';
 import { GATHER_SKILL_XP } from '../../types/skills';
 import { TOOL_DAMAGE_ON_GATHER, SPEAR_DAMAGE_PER_HIT } from '../../data/toolDurability';
 import { calcWeight, MAX_CARRY_KG } from '../../data/weights';
@@ -30,9 +44,11 @@ import { DISEASE_DRAIN, COLD_EXPOSURE_THRESHOLD, FEVER_FROM_COLD_CHANCE,
 import { getAmbientTemp } from '../../utils/weather';
 
 const TS = WORLD_CONFIG.tileSize; // 32px
+const persistentArt = new Set(['berry_bush', 'exotic_fruit', 'palm_tree', 'stone', 'iron_ore', 'obsidian', 'granite']);
 const SIGHT_DAY = 12;
 const SIGHT_NIGHT = 2;
 const CAMPFIRE_SIGHT = 5; // extra tiles lit around a campfire at night
+const GATHER_POSE_MS = 440;
 
 export class GameManager {
   private game: Phaser.Game | null = null;
@@ -60,9 +76,6 @@ export class GameManager {
   private warmthGraphics: Phaser.GameObjects.Graphics | null = null;
   private shipwreckGraphics: Phaser.GameObjects.Graphics | null = null;
   private microsleepOverlay: Phaser.GameObjects.Rectangle | null = null;
-  private awakeningOverlay: Phaser.GameObjects.Rectangle | null = null;
-  private awakeningTimer = 0;
-  private readonly AWAKENING_DURATION = 16000; // 16s total
   private awakeningPose = 0; // 0=lying, 1=standing
   private placementGraphics: Phaser.GameObjects.Graphics | null = null;
   private constructionGraphics: Phaser.GameObjects.Graphics | null = null;
@@ -82,7 +95,7 @@ export class GameManager {
   private lightningBoltGraphics: Phaser.GameObjects.Graphics | null = null;
   private lightningBoltTimer = 0;
   private rainDrops: { x: number; y: number; speed: number; len: number }[] = [];
-  private rainAudioNode: AudioNode | null = null;
+  private rainAudioNode: AudioBufferSourceNode | null = null;
   private rainGainNode: GainNode | null = null;
 
   // Turtles
@@ -177,10 +190,10 @@ export class GameManager {
   // Microsleep (Sekundenschlaf): flash to black every ~8s
   private microsleepTimer  = 0;
   private readonly MICROSLEEP_INTERVAL = 8000;
-  private jungleTreeObjects: Phaser.GameObjects.Graphics[] = [];
+  private jungleTreeObjects: (Phaser.GameObjects.Graphics | Phaser.GameObjects.Image)[] = [];
   private jungleCanopyTiles = new Set<string>();
   private jungleCanopyCoveredTiles = new Set<string>(); // tiles under canopy (rain protection + shadow)
-  private jungleCanopyMeta = new Map<string, { tx: number; ty: number; seed: number; stripped: boolean; g: Phaser.GameObjects.Graphics }>();
+  private jungleCanopyMeta = new Map<string, { tx: number; ty: number; seed: number; stripped: boolean; g: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image }>();
   private vineTreeByResourceId = new Map<string, string>();
   private canopyShadowGraphics: Phaser.GameObjects.Graphics | null = null;
 
@@ -190,8 +203,9 @@ export class GameManager {
   private lastTileViewTy = -1;
   private trails: TrailSegment[] = [];
   private cachedWorld: any = null;
-  // Pre-built list of solid blockers {x,y in px, radius} — rebuilt once on world load
-  private solidBlockers: Array<{ cx: number; cy: number; r: number }> = [];
+  private collision = new GroundCollision();
+  private viewKey = '';
+  private visibleResources: WorldState['resources'] = [];
   // Fast lookup for grass_tuft tile positions — drawn inline in tile layer, no Phaser objects
   private grassTuftSet = new Set<number>(); // encoded as x + y * mapWidth
   // Fern dew tracking — keys "x,y", reset each new game day
@@ -205,7 +219,10 @@ export class GameManager {
   private keys: any = null;
   private playerPx = 0;
   private playerPy = 0;
-  private walkFrame = 0;
+  private playerMotion = STILL_PLAYER;
+  private heading = 0;
+  private distanceMoved = 0;
+  private isSprinting = false;
   private gatherPoseUntil = 0;
   private isMoving = false;
   private lastSaveTime = 0;
@@ -213,9 +230,11 @@ export class GameManager {
   private skipFrames = 0;
 
   // Footstep audio
-  private footstepAudio = new FootstepAudio();
+  private surf = new Surf();
+  private surfGraphics?: Phaser.GameObjects.Graphics;
+  private gullCalls: Howl[] = [];
+  private sounds = new IslandAudio();
   private footstepAccum = 0;          // accumulated distance since last step
-  private readonly STEP_DISTANCE = 22; // px between footstep sounds
 
   // Fishing state
   private fishingStartTime: number | null = null;
@@ -233,23 +252,41 @@ export class GameManager {
   // Ticks spent in rain without shelter (for cold infection)
   private coldExposureTicks = 0;
 
+  private resizeObserver: ResizeObserver;
+
   constructor(container: HTMLElement) {
+    this.loot=new IslandLoot(container,f=>this.chooseLoot(f));
     this.initPhaser(container);
+    // Phaser RESIZE reads the cinematic CSS zoom as a change in canvas size.
+    this.resizeObserver = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (!this.scene || !width || !height) return;
+      this.game?.scale.resize(width, height);
+      this.dayNightRect?.setSize(width, height);
+      this.lastTileViewTx = -1;
+    });
+    this.resizeObserver.observe(container);
   }
 
   private initPhaser(container: HTMLElement) {
     this.game = new Phaser.Game({
       type: Phaser.AUTO,
       parent: container,
-      width: Math.floor(window.innerWidth * 0.75),
-      height: window.innerHeight,
+      width: container.clientWidth,
+      height: container.clientHeight,
       backgroundColor: '#0a0a14',
       // Phaser's focus cooldown otherwise advances only 16.7 ms per frame at low FPS.
       // onUpdate already caps long frame gaps to prevent catch-up jumps.
       fps: { smoothStep: false },
       physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
       scene: {
-        preload: () => {},
+        preload(this: Phaser.Scene) {
+          this.load.image('island-camp', './island/camp.webp');
+          this.load.spritesheet('island-fire', './island/flame.png', { frameWidth:128, frameHeight:192 });
+          preloadTerrain(this);
+          preloadFlora(this);
+          preloadActors(this);
+        },
         create: () => this.onCreate(),
         update: (_t, delta) => this.onUpdate(delta),
       },
@@ -277,19 +314,34 @@ export class GameManager {
       new Array(WORLD_CONFIG.width).fill(false)
     );
 
+    // Camera setup
+    const cam = this.scene.cameras.main;
+    cam.setBounds(0, 0, WORLD_CONFIG.width * TS, WORLD_CONFIG.height * TS);
+    cam.setZoom(Math.max(1.35, Math.min(4, window.innerWidth/535, cam.width/385, cam.height/295)));
+    this.scene.input.on('wheel', (ptr: Phaser.Input.Pointer, _objects: unknown[], _dx: number, dy: number) => {
+      if (useGameStore.getState().isPaused || !dy) return;
+      cam.setZoom(Phaser.Math.Clamp(cam.zoom * (dy < 0 ? 1.15 : 1/1.15), 1, 5));
+      this.lastTileViewTx = -1;
+      this.scene?.events.once('postrender', () => aim(ptr));
+    });
+    cam.setLerp(0.1, 0.1);
+    cam.centerOn(player.x * TS + TS / 2, player.y * TS + TS / 2);
+
     this.tileGraphics = this.scene.add.graphics().setDepth(0);
     this.renderTiles(world);
+    this.surfGraphics = this.scene.add.graphics().setDepth(0.5);
 
     // Build collision cache + grass tuft lookup before creating objects
-    this.rebuildSolidBlockers(world.resources);
+    this.rebuildSolidBlockers(world);
 
     // Create individual y-sorted objects for resources and structures
     for (const res of world.resources) {
-      if (res.quantity > 0) this.createResourceObject(res);
+      if (res.quantity > 0 || persistentArt.has(res.type)) this.createResourceObject(res);
     }
     for (const s of world.structures) {
       this.createStructureObject(s);
     }
+    this.syncDroppedItems(world);
     this.createJungleCanopyObjects(world);
 
     this.playerGraphics = this.scene.add.graphics();
@@ -306,7 +358,7 @@ export class GameManager {
       .setScrollFactor(0).setDepth(600_001)
       .setBlendMode(Phaser.BlendModes.ADD);
     // Fire animation graphics: drawn in world space, depth just above structures
-    this.fireGraphics  = this.scene.add.graphics().setDepth(500);
+    this.fireGraphics  = this.scene.add.graphics().setDepth(400_000);
     this.warmthGraphics = this.scene.add.graphics().setDepth(1);
 
     // Shipwreck — drawn once in world space, depth below player
@@ -324,25 +376,15 @@ export class GameManager {
     this.placementGraphics = this.scene.add.graphics().setDepth(600_500);
     this.constructionGraphics = this.scene.add.graphics();
 
-    // Awakening overlay — above everything, starts fully black (only for new games)
-    const isNewGame = useGameStore.getState().isNewGame;
-    this.awakeningOverlay = this.scene.add.rectangle(
-      0, 0, this.game!.scale.width * 3, this.game!.scale.height * 3, 0x000000
-    ).setScrollFactor(0).setDepth(800_000).setOrigin(0, 0).setAlpha(isNewGame ? 1 : 0);
-    if (isNewGame) {
-      this.awakeningPose = 0;
-      useGameStore.getState().setAwakening(true);
-      useGameStore.getState().setIsNewGame(false);
-    } else {
-      this.awakeningPose = 1; // already standing when loading a save
-      useGameStore.getState().setAwakening(false);
-      useGameStore.getState().setAwakeningBlur(0);
-    }
+    const game = useGameStore.getState();
+    this.awakeningPose = game.isNewGame ? 0 : 1;
+    game.setAwakening(game.isNewGame);
+    game.setIsNewGame(false);
 
     // Canopy shadow layer (world-space, just above tiles, below objects)
     this.canopyShadowGraphics = this.scene.add.graphics().setDepth(1);
 
-    // Rain graphics (screen-space, above fog but below awakening overlay)
+    // Rain graphics (screen-space, above fog)
     this.rainOverlay = this.scene.add.rectangle(
       0, 0, this.game!.scale.width, this.game!.scale.height, 0x1a3a6e
     ).setScrollFactor(0).setDepth(550_000).setOrigin(0, 0).setAlpha(0);
@@ -354,17 +396,19 @@ export class GameManager {
     this.initRainDrops();
 
     // Mouse move: track world position for placement preview + weapon aim
-    this.scene.input.on('pointermove', (ptr: Phaser.Input.Pointer) => {
-      const wx = ptr.x + this.scene!.cameras.main.worldView.x;
-      const wy = ptr.y + this.scene!.cameras.main.worldView.y;
+    const aim = (ptr: Phaser.Input.Pointer) => {
+      const {x: wx, y: wy} = this.scene!.cameras.main.getWorldPoint(ptr.x, ptr.y);
       this.mouseWorldX    = wx;
       this.mouseWorldY    = wy;
       this.placementTileX = Math.floor(wx / TS);
       this.placementTileY = Math.floor(wy / TS);
-    });
+    };
+    this.scene.input.on('pointermove', aim);
 
     // Click: placement confirm OR weapon use
-    this.scene.input.on('pointerdown', (_ptr: Phaser.Input.Pointer) => {
+    this.scene.input.on('pointerdown', (ptr: Phaser.Input.Pointer) => {
+      this.approach=undefined;
+      aim(ptr);
       const pm = useGameStore.getState().placementMode;
       if (pm) {
         this.confirmPlacement(pm.recipeId, this.placementTileX, this.placementTileY);
@@ -388,26 +432,29 @@ export class GameManager {
     });
 
     // Init pixel position
+    this.heading = player.direction === 'up' ? Math.PI : player.direction === 'down' ? 0
+      : player.direction === 'left' ? -Math.PI/2 : Math.PI/2;
     this.playerPx = player.x * TS;
     this.playerPy = player.y * TS;
-
-    // Camera setup
-    const cam = this.scene.cameras.main;
-    cam.setBounds(0, 0, WORLD_CONFIG.width * TS, WORLD_CONFIG.height * TS);
-    cam.setLerp(0.1, 0.1);
-    cam.centerOn(this.playerPx + TS / 2, this.playerPy + TS / 2);
 
     // Spawn crabs and turtles on beach tiles
     this.spawnCrabs(world);
     this.spawnTurtles(world);
     this.spawnBoars(world);
+    if (world.seed === 2026 && world.structures.some(s => s.id === 'strand-feuer')) this.placeCampAnimals();
     this.spawnLizards(world);
     this.spawnParrots(world);
     this.spawnSeagulls(world);
+    if(world.structures.some(s=>s.id==='strand-feuer')){
+      const gull=this.seagulls[0];
+      if(gull)Object.assign(gull,{orbitCx:78*TS,orbitCy:212*TS,orbitRadius:2.65*TS,orbitSpeed:.43});
+      const parrot=this.parrots[0];
+      if(parrot)Object.assign(parrot,{px:77*TS,py:204.55*TS,facingLeft:false});
+    }
     this.spawnButterflies(world);
     this.spawnRats(world);
 
-    // Reveal starting area — skip during awakening (fog expands gradually)
+    // Reveal starting area — defer exploration until control passes to the player
     if (!useGameStore.getState().isAwakening) {
       this.markExplored(player.x, player.y, SIGHT_DAY);
       this.updateFog(player.x, player.y, SIGHT_DAY);
@@ -425,9 +472,12 @@ export class GameManager {
       if (state.world) {
         if (state.world.resources !== prev.world?.resources) {
           this.syncResources(state.world);
-          this.rebuildSolidBlockers(state.world.resources);
+          this.viewKey = "";
         }
         if (state.world.structures !== prev.world?.structures) this.syncStructures(state.world);
+        if (state.world.resources !== prev.world?.resources || state.world.structures !== prev.world?.structures) {
+          this.rebuildSolidBlockers(state.world);
+        }
         if (state.world.droppedItems !== prev.world?.droppedItems) this.syncDroppedItems(state.world);
       }
     });
@@ -435,7 +485,7 @@ export class GameManager {
     // Pause/resume GameLoop when store isPaused changes
     this.gameUnsubscribe = useGameStore.subscribe((state, prev) => {
       if (state.isPaused !== prev.isPaused) {
-        if (state.isPaused) this.gameLoop.pause();
+        if (state.isPaused) { this.gameLoop.pause(); this.sounds.quiet(); }
         else if (!document.hidden) this.gameLoop.resume();
       }
     });
@@ -445,26 +495,11 @@ export class GameManager {
     this.updateWorldVisibility();
   }
 
-  private static readonly BLOCKER_RADII: Record<string, number> = {
-    palm_tree: 5, large_tree: 6, banyan_tree: 7, resin_tree: 5, wood: 5,
-    stone: 13, granite: 13, iron_ore: 12, obsidian: 12,
-  };
-
-  private rebuildSolidBlockers(resources: any[]) {
-    const radii = GameManager.BLOCKER_RADII;
-    this.solidBlockers = [];
+  private rebuildSolidBlockers(world: WorldState) {
+    this.collision.rebuild(world);
     this.grassTuftSet.clear();
-    for (const r of resources) {
-      if (r.type === 'grass_tuft') {
-        this.grassTuftSet.add(r.x + r.y * WORLD_CONFIG.width);
-      } else if (radii[r.type] !== undefined) {
-        const isTree = r.type === 'palm_tree' || r.type === 'large_tree' || r.type === 'banyan_tree' || r.type === 'resin_tree' || r.type === 'wood';
-        this.solidBlockers.push({
-          cx: r.x * TS + TS / 2,
-          cy: r.y * TS + TS / 2 + (isTree ? 4 : 0),
-          r: radii[r.type],
-        });
-      }
+    for (const r of world.resources) {
+      if (r.type === 'grass_tuft') this.grassTuftSet.add(r.x + r.y * world.width);
     }
   }
 
@@ -474,6 +509,7 @@ export class GameManager {
 
   private onVisibilityChange = () => {
     if (document.hidden) {
+      this.sounds.quiet();
       this.game?.loop.sleep();
       this.gameLoop.pause();
     } else {
@@ -504,17 +540,18 @@ export class GameManager {
     const ty1 = Math.min(world.height - 1, Math.ceil((cam.worldView.y + cam.worldView.height) / TS) + 2);
 
     g.clear();
+    const textured = this.surf.surface.render(this.scene, world.tileMap, TS, tx0, ty0, tx1, ty1);
     for (let ty = ty0; ty <= ty1; ty++) {
       for (let tx = tx0; tx <= tx1; tx++) {
-        this.drawTile(g, world.tileMap[ty][tx].type, tx, ty);
+        if (!textured) this.drawTile(g, world.tileMap[ty][tx].type, tx, ty);
         if (this.grassTuftSet.has(tx + ty * WORLD_CONFIG.width)) {
           this.drawResource(g, 'grass_tuft', tx, ty, 1, 1);
         }
       }
     }
-    this.renderTileBlendingViewport(g, world, tx0, ty0, tx1, ty1);
+    if (!textured) this.renderTileBlendingViewport(g, world, tx0, ty0, tx1, ty1);
     drawTrails(g, this.trails, tx0, ty0, tx1, ty1, TS);
-    this.renderCliffFaces(g, world, tx0, ty0, tx1, ty1);
+    if (!textured) this.renderCliffFaces(g, world, tx0, ty0, tx1, ty1);
 
     this.lastTileViewTx = Math.floor(cam.worldView.x / TS);
     this.lastTileViewTy = Math.floor(cam.worldView.y / TS);
@@ -532,24 +569,6 @@ export class GameManager {
     drawCliffs(g, world.tileMap, tx0, ty0, tx1, ty1, TS);
   }
 
-  // Movement gate: can the player step from `from` tile onto `to` tile?
-  // Rules (Zelda/Pokemon style):
-  //   same elevation  → always allowed
-  //   going DOWN 1 tier → allowed (ledge jump)
-  //   going UP 1 tier  → only via a ramp tile
-  //   diff > 1 in either direction → always blocked
-  private canMoveTo(from: { elevation?: number; isRamp?: boolean } | null | undefined,
-                    to:   { walkable?: boolean; elevation?: number; isRamp?: boolean } | null | undefined): boolean {
-    if (!to?.walkable) return false;
-    const fromE = from?.elevation ?? 1;
-    const toE   = to.elevation   ?? 1;
-    const diff  = toE - fromE;
-    if (diff === 0)  return true;
-    if (diff === -1) return true; // ledge down — always allowed
-    if (diff === 1 && (to.isRamp || from?.isRamp)) return true; // staircase up
-    return false;
-  }
-
   private drawTile(g: Phaser.GameObjects.Graphics, type: string, tx: number, ty: number) {
     drawTerrain(g, type, tx, ty, TS);
   }
@@ -562,14 +581,23 @@ export class GameManager {
     if (!this.scene) return;
     // grass_tuft is drawn inline during tile rendering — no persistent Phaser object needed
     if (res.type === 'grass_tuft') return;
-    const texture = SpriteFactory.texture(this.scene, res.type, artHash(res.x, res.y) % 3, res.quantity);
+    const seed = artHash(res.x, res.y);
+    const art = floraTexture(this.scene, res.type, seed, res.type === 'fern' ? 0 : res.quantity, res.maxQuantity);
+    const depthTy = res.y;
+    if (art) {
+      const sprite = this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4, art.key)
+        .setOrigin(art.originX, art.originY).setScale(art.scale).setDepth(this.objectDepth(res.x, depthTy));
+      this.resourceQuantities.set(res.id, res.quantity);
+      this.resourceObjects.set(res.id, sprite);
+      return;
+    }
+    const texture = SpriteFactory.texture(this.scene, res.type, seed % 3, res.quantity);
     const layout = SpriteFactory.layout(res.type);
     const g = texture
       ? this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4, texture).setOrigin(0.5, layout.base / layout.height)
       : this.scene.add.graphics();
     // Keep small ground resources proportional; inventory SVGs retain their full size.
     if (texture && (res.type === 'flint' || res.type === 'coconut')) g.setScale(0.7);
-    const depthTy = (res.type === 'large_tree' || res.type === 'banyan_tree') ? res.y + 1 : res.y;
     g.setDepth(this.objectDepth(res.x, depthTy));
     if (g instanceof Phaser.GameObjects.Graphics) {
       this.drawResource(g, res.type, res.x, res.y, res.quantity, res.maxQuantity);
@@ -583,10 +611,9 @@ export class GameManager {
     const g = this.scene.add.graphics();
     // A leaf bed lies on the terrain, below characters on every adjacent row.
     g.setDepth(s.type === 'sleeping_spot' ? 1.5 : this.objectDepth(s.x, s.y));
-    this.drawStructure(g, s.type, s.x, s.y, s.fuel);
-    if (['wooden_shelter', 'log_cabin'].includes(s.type) && (s.width ?? 1) > 1) {
-      g.setScale(s.width, 1);
-      g.setPosition(s.x * TS * (1 - s.width), 0);
+    const width = s.width ?? (s.type === 'palm_shelter' ? 2 : 1);
+    if (!paintStructure(g, s.type, (s.x + width/2)*TS, (s.y+1)*TS)) {
+      this.drawStructure(g, s.type, s.x, s.y, s.fuel, s.width);
     }
     g.setData('buildType', s.type);
     this.structureObjects.set(s.id, g);
@@ -624,7 +651,10 @@ export class GameManager {
         }
       }
 
-      const g = this.scene.add.graphics();
+      const art = floraTexture(this.scene, 'vine_tree', seed, 1, 1);
+      const g = art
+        ? this.scene.add.image(tx * TS + TS / 2, ty * TS + TS - 2, art.key).setOrigin(art.originX, art.originY).setScale(art.scale)
+        : this.scene.add.graphics();
       g.setDepth(this.objectDepth(tx, ty) + 1);
       this.drawJungleCanopyTree(g, tx, ty, seed, false);
       this.jungleTreeObjects.push(g);
@@ -652,7 +682,12 @@ export class GameManager {
     }
   }
 
-  private drawJungleCanopyTree(g: Phaser.GameObjects.Graphics, tx: number, ty: number, seed: number, stripped: boolean) {
+  private drawJungleCanopyTree(g: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image, tx: number, ty: number, seed: number, stripped: boolean) {
+    if ('setTexture' in g) {
+      const art = floraTexture(g.scene, 'vine_tree', seed, stripped ? 0 : 1, 1);
+      if (art) g.setTexture(art.key).setOrigin(art.originX, art.originY);
+      return;
+    }
     const cx = tx * TS + TS / 2, base = ty * TS + TS - 2;
     drawTreeArt(g, 'vine_tree', cx, base, seed % 3, 1);
     if (!stripped) {
@@ -679,7 +714,7 @@ export class GameManager {
       const mapped = this.jungleCanopyMeta.get(mappedKey);
       if (mapped && !mapped.stripped) {
         mapped.stripped = true;
-        mapped.g.clear();
+        if ('clear' in mapped.g) mapped.g.clear();
         this.drawJungleCanopyTree(mapped.g, mapped.tx, mapped.ty, mapped.seed, true);
         return;
       }
@@ -699,15 +734,14 @@ export class GameManager {
     const meta = this.jungleCanopyMeta.get(bestKey);
     if (!meta) return;
     meta.stripped = true;
-    meta.g.clear();
+    if ('clear' in meta.g) meta.g.clear();
     this.drawJungleCanopyTree(meta.g, meta.tx, meta.ty, meta.seed, true);
   }
 
   private syncResources(world: any) {
     for (const res of world.resources) {
       const hasObj = this.resourceObjects.has(res.id);
-      const alwaysShow = res.type === 'berry_bush' || res.type === 'exotic_fruit' || res.type === 'palm_tree'
-        || res.type === 'stone' || res.type === 'iron_ore' || res.type === 'obsidian' || res.type === 'granite';
+      const alwaysShow = persistentArt.has(res.type);
       if ((res.quantity > 0 || alwaysShow) && !hasObj) {
         this.createResourceObject(res);
       } else if (res.quantity <= 0 && hasObj && !alwaysShow) {
@@ -720,8 +754,13 @@ export class GameManager {
         if (prev !== res.quantity) {
           const g = this.resourceObjects.get(res.id)!;
           if (g instanceof Phaser.GameObjects.Image && this.scene) {
-            const texture = SpriteFactory.texture(this.scene, res.type, artHash(res.x, res.y) % 3, res.quantity);
-            if (texture) g.setTexture(texture);
+            const seed = artHash(res.x, res.y);
+            const art = floraTexture(this.scene, res.type, seed, res.quantity, res.maxQuantity);
+            if (art) g.setTexture(art.key).setOrigin(art.originX, art.originY);
+            else {
+              const texture = SpriteFactory.texture(this.scene, res.type, seed % 3, res.quantity);
+              if (texture) g.setTexture(texture);
+            }
           } else if (g instanceof Phaser.GameObjects.Graphics) {
             g.clear();
             this.drawResource(g, res.type, res.x, res.y, res.quantity, res.maxQuantity);
@@ -747,7 +786,7 @@ export class GameManager {
         // Redraw when fuel changes so water level updates visually
         const g = this.structureObjects.get(s.id)!;
         g.clear();
-        this.drawStructure(g, s.type, s.x, s.y, s.fuel);
+        this.drawStructure(g, s.type, s.x, s.y, s.fuel, s.width);
       }
     }
   }
@@ -765,60 +804,16 @@ export class GameManager {
     }
   }
 
-  private static DROP_NAMES: Record<string, string> = {
-    wood: 'Holz', stone: 'Stein', sticks: 'Äste', pebbles: 'Bruchstein',
-    flint: 'Feuerstein', driftwood: 'Treibholz', shells: 'Muscheln',
-    palm_leaf: 'Palmenblatt', herbs: 'Kräuter', fiber: 'Fasern',
-    mushroom: 'Pilze', exotic_fruit: 'Exotische Frucht', vine: 'Lianen',
-    iron_ore: 'Eisenerz', food: 'Beeren', berry_bush: 'Beeren',
-    coconut: 'Kokosnuss', coconut_shell: 'Kokosschale', tree_resin: 'Baumharz',
-    fish: 'Fisch', turtle_meat: 'Schildkrötenfleisch', turtle_shell: 'Schildkrötenpanzer',
-    crab_meat: 'Krabbenfleisch', cooked_turtle: 'Gek. Schildkröte',
-    cooked_crab: 'Gek. Krabbe', water: 'Wasser',
-  };
-
   private createDroppedItemObject(drop: any) {
     if (!this.scene) return;
     const g = this.scene.add.graphics();
     g.setDepth(drop.y * 1000 + 1);
-    this.drawDroppedItem(g, drop.resourceId, drop.x, drop.y);
-
-    // Hover tooltip
-    const cx = drop.x * TS + TS / 2;
-    const cy = drop.y * TS + TS / 2;
-    g.setInteractive(new Phaser.Geom.Rectangle(cx - 10, cy - 12, 20, 18), Phaser.Geom.Rectangle.Contains);
-
-    let tooltip: Phaser.GameObjects.Container | null = null;
-
-    g.on('pointerover', () => {
-      if (!this.scene) return;
-      const name = GameManager.DROP_NAMES[drop.resourceId] ?? drop.resourceId;
-      const label = `${name}  ×${drop.quantity}`;
-
-      const bg = this.scene.add.graphics();
-      const text = this.scene.add.text(0, 0, label, {
-        fontSize: '11px',
-        color: '#f1f5f9',
-        backgroundColor: undefined,
-        padding: { x: 0, y: 0 },
-      });
-      const tw = text.width + 12;
-      const th = text.height + 8;
-      bg.fillStyle(0x0f172a, 0.9);
-      bg.fillRoundedRect(-tw / 2, -th - 2, tw, th, 4);
-      bg.lineStyle(1, 0x475569, 0.8);
-      bg.strokeRoundedRect(-tw / 2, -th - 2, tw, th, 4);
-      text.setPosition(-tw / 2 + 6, -th - 2 + 4);
-
-      tooltip = this.scene.add.container(cx, cy, [bg, text]);
-      tooltip.setDepth(drop.y * 1000 + 500);
-      tooltip.setScrollFactor(1);
-    });
-
-    g.on('pointerout', () => {
-      tooltip?.destroy();
-      tooltip = null;
-    });
+    const art=floraTexture(this.scene,drop.resourceId,artHash(drop.x,drop.y),1,1);
+    if(art && looseItem({...drop,type:drop.resourceId})){
+      const icon=this.scene.add.image((drop.x+.5)*TS,(drop.y+1)*TS-4,art.key)
+        .setOrigin(art.originX,art.originY).setScale(art.scale).setDepth(g.depth);
+      g.once('destroy',()=>icon.destroy());
+    } else this.drawDroppedItem(g, drop.resourceId, drop.x, drop.y);
 
     this.droppedItemObjects.set(drop.id, g);
   }
@@ -1752,11 +1747,12 @@ export class GameManager {
     }
   }
 
-  private drawStructure(g: Phaser.GameObjects.Graphics, type: string, tx: number, ty: number, fuel?: number) {
+  private drawStructure(g: Phaser.GameObjects.Graphics, type: string, tx: number, ty: number, fuel?: number,
+                        tilesWide = type === 'palm_shelter' ? 2 : 1) {
     const cx  = tx * TS + TS / 2;
     const base = ty * TS + TS - 2; // ground anchor
 
-    if (drawCamp(g, type, tx * TS, base, TS)) return;
+    if (drawCamp(g, type, tx * TS, base, TS, tilesWide)) return;
     if (type === 'water_container') {
       // Kokosschale mit Palmenblatt — Regensammler
       const water = fuel ?? 0;
@@ -1778,20 +1774,6 @@ export class GameManager {
         g.fillEllipse(cx, base - 5, 12, 5);
       }
 
-    } else if (type === 'wooden_shelter') {
-      g.fillStyle(0x000000, 0.25);
-      g.fillEllipse(cx, base + 2, 34, 8);
-      g.fillStyle(0x5c3317);
-      g.fillRect(cx - 14, base - 18, 28, 18);
-      g.fillStyle(0x8b5e3c);
-      g.fillRect(cx - 13, base - 20, 26, 16);
-      g.fillStyle(0x3d200e);
-      g.fillRect(cx - 5, base - 18, 10, 18);
-      g.fillStyle(0x6b3a1f);
-      g.fillTriangle(cx - 16, base - 20, cx, base - 44, cx + 16, base - 20);
-      g.fillStyle(0x8b5e3c, 0.4);
-      g.fillTriangle(cx - 12, base - 20, cx, base - 40, cx + 12, base - 20);
-
     } else if (type === 'workbench') {
       g.fillStyle(0x000000, 0.18);
       g.fillEllipse(cx, base + 1, 28, 6);
@@ -1806,33 +1788,6 @@ export class GameManager {
       g.fillRect(cx - 7, base - 20, 2, 5);
       g.fillRect(cx,     base - 21, 2, 5);
       g.fillRect(cx + 5, base - 19, 2, 5);
-
-    } else if (type === 'log_cabin') {
-      g.fillStyle(0x000000, 0.3);
-      g.fillEllipse(cx, base + 2, 36, 9);
-      g.fillStyle(0x4a2e0e);
-      g.fillRect(cx - 15, base - 22, 30, 22);
-      g.fillStyle(0x7a4a1e);
-      for (let row = 0; row < 4; row++) {
-        g.fillRect(cx - 14, base - 22 + row * 5, 28, 3);
-      }
-      g.fillStyle(0x2a1000);
-      g.fillRect(cx - 5, base - 22, 10, 22);
-      g.fillStyle(0x5c2d0a);
-      g.fillTriangle(cx - 17, base - 22, cx, base - 50, cx + 17, base - 22);
-
-    } else if (type === 'bed') {
-      g.fillStyle(0x000000, 0.18);
-      g.fillEllipse(cx, base + 1, 26, 6);
-      g.fillStyle(0x8b5e3c);
-      g.fillRect(cx - 12, base - 14, 24, 14);
-      g.fillStyle(0xe8d5b0);
-      g.fillRect(cx - 10, base - 12, 20, 10);
-      g.fillStyle(0xffffff, 0.9);
-      g.fillRect(cx - 9, base - 11, 18, 5);
-      g.fillStyle(0x8b5e3c);
-      g.fillRect(cx - 12, base - 16, 5, 4);
-      g.fillRect(cx + 7,  base - 16, 5, 4);
 
     } else if (type === 'farm_plot') {
       g.fillStyle(0x5a3010);
@@ -1915,173 +1870,37 @@ export class GameManager {
 
   // ── Player rendering ──────────────────────────────────────────────
 
-  private renderPlayer() {
-    const g = this.playerGraphics!;
+  private renderPlayer(delta: number) {
+    const g = this.playerGraphics;
     if (!g || !this.scene) return;
 
     const { direction } = usePlayerStore.getState().player;
     const cx = this.playerPx + TS / 2;
     const cy = this.playerPy + TS / 2;
-
-    // ── Awakening pose: liegend (pose=0) → stehend (pose=1) ──────────
-    if (useGameStore.getState().isAwakening && this.awakeningPose < 1) {
-      this.renderPlayerLying(g, cx, cy, this.awakeningPose);
-      this.scene.cameras.main.centerOn(cx, cy);
-      return;
-    }
-
-    // ── Walk-cycle — 8 frames, sin-based for smooth feel ─────────────
-    const f = this.walkFrame; // continuous phase, based on distance walked
-    const phase = (f / 8) * Math.PI * 2;
-    const stride    = this.isMoving ? Math.sin(phase) : 0;
+    const waking = useGameStore.getState().isAwakening && this.awakeningPose < 1;
     const { job, message } = useCraftingStore.getState();
-    const carrying = job?.building?.siteId && findSite(job.building.siteId)?.phase === 'carry';
-    const working = !this.isMoving && !!job && job.elapsed < job.duration && !message && !carrying && !useGameStore.getState().isPaused;
-    const gathering = !this.isMoving && this.scene.time.now < this.gatherPoseUntil;
-    const workSwing = working ? Math.sin(this.scene.time.now / 140) * 2 : gathering ? 2 : 0;
-    const bob = this.isMoving ? -Math.abs(Math.sin(phase)) : -Math.abs(workSwing) * 0.3;
-    const legSwing  = this.isMoving ? stride * 5 : 0;   // front/back leg swing ±5px
-    const armSwing  = this.isMoving ? -stride * 4 : workSwing;  // arms opposite to legs
+    const siteId = job?.building?.siteId;
+    const carrying = !!siteId && findSite(siteId)?.phase === 'carry';
+    const working = !waking && !this.isMoving && !!job && job.elapsed < job.duration && !message && !carrying;
+    const now = this.scene.time.now;
+    if (working && !useGameStore.getState().showSleepMenu) this.sounds.work(now, !!job.building, job.recipeId);
+    const gather = !this.isMoving && !waking
+      ? Math.max(0, Math.min(1, 1 - (this.gatherPoseUntil - now) / GATHER_POSE_MS))
+      : 0;
+    this.playerMotion = advancePlayerMotion(this.playerMotion, this.distanceMoved, this.isSprinting, working, delta);
 
-    // Update y-sort depth so player walks behind tall objects
-    const tileY = Math.floor(this.playerPy / TS);
-    g.setDepth(tileY * 1000 + 3);
-
+    g.setDepth(this.playerPy / TS * 1000 + 3);
     g.clear();
-
-    // ── Shadow ────────────────────────────────────────────────────────
-    g.fillStyle(0x000000, 0.20);
-    g.fillEllipse(cx, cy + 11, 16, 5);
-
-    const side = direction === 'left' || direction === 'right';
-    const facingLeft = direction === 'left';
-
-    // ── Legs ──────────────────────────────────────────────────────────
-    if (side) {
-      // Side view: back leg first (darker), then front leg
-      const backLegY  = cy + 6 + bob - legSwing * 0.5;
-      const frontLegY = cy + 6 + bob + legSwing * 0.5;
-
-      // Back leg (darker)
-      g.fillStyle(0x1e2d3a);
-      g.fillRect(cx - 2, backLegY, 4, 7);
-      g.fillStyle(0x2a1f14); // shoe
-      g.fillEllipse(cx + (facingLeft ? -3 : 2), backLegY + 7, 6, 3);
-
-      // Front leg
-      g.fillStyle(0x2c3e50);
-      g.fillRect(cx - 2, frontLegY, 4, 7);
-      g.fillStyle(0x3a2810); // shoe
-      g.fillEllipse(cx + (facingLeft ? -3 : 2), frontLegY + 7, 6, 3);
-    } else {
-      // Front/back: two legs side by side
-      const lLegLen = 7 + Math.round(legSwing * 0.6);
-      const rLegLen = 7 - Math.round(legSwing * 0.6);
-
-      g.fillStyle(0x2c3e50);
-      g.fillRect(cx - 5, cy + 6 + bob, 4, lLegLen);
-      g.fillStyle(0x1a252f);
-      g.fillRect(cx + 1, cy + 6 + bob, 4, rLegLen);
-      // Feet
-      g.fillStyle(0x3a2810);
-      g.fillEllipse(cx - 3, cy + 6 + bob + lLegLen, 6, 3);
-      g.fillStyle(0x2a1f14);
-      g.fillEllipse(cx + 3, cy + 6 + bob + rLegLen, 6, 3);
-    }
-
-    // ── Body (shirt — trapezoid: wide shoulders, narrower hips) ───────
-    g.fillStyle(0x527c86);
-    g.fillTriangle(cx - 6, cy - 2 + bob, cx + 6, cy - 2 + bob, cx + 4, cy + 7 + bob);
-    g.fillTriangle(cx - 6, cy - 2 + bob, cx + 4, cy + 7 + bob, cx - 4, cy + 7 + bob);
-    // Shirt crease / collar shadow
-    g.fillStyle(0x345762, 0.5);
-    g.fillRect(cx - 1, cy - 1 + bob, 2, 7);
-    // Shoulder highlights
-    g.fillStyle(0x8faeb0, 0.4);
-    g.fillRect(cx - 5, cy - 2 + bob, 2, 3);
-    if (!side) g.fillRect(cx + 3, cy - 2 + bob, 2, 3);
-
-    // ── Arms ──────────────────────────────────────────────────────────
-    const skinColor = 0xf0c88a;
-    const skinDark  = 0xd4a870;
-    if (side) {
-      // One visible arm (front)
-      const ax = facingLeft ? cx - 7 : cx + 4;
-      g.fillStyle(skinColor);
-      g.fillRect(ax, cy - 1 + bob + armSwing, 3, 6);
-      // Hand
-      g.fillStyle(skinDark);
-      g.fillCircle(ax + 1, cy + 5 + bob + armSwing, 2);
-    } else {
-      // Both arms visible
-      g.fillStyle(skinColor);
-      g.fillRect(cx - 8, cy - 1 + bob + armSwing,  3, 6);
-      g.fillRect(cx + 5, cy - 1 + bob - armSwing,  3, 6);
-      // Hands
-      g.fillStyle(skinDark);
-      g.fillCircle(cx - 7, cy + 5 + bob + armSwing, 2);
-      g.fillCircle(cx + 6, cy + 5 + bob - armSwing, 2);
-    }
-
-    // ── Neck ──────────────────────────────────────────────────────────
-    g.fillStyle(skinColor);
-    g.fillRect(cx - 1, cy - 4 + bob, 3, 4);
-
-    // ── Head ──────────────────────────────────────────────────────────
-    g.fillStyle(skinColor);
-    g.fillCircle(cx, cy - 7 + bob, 6);
-
-    // Ear (side view only)
-    if (side) {
-      const earX = facingLeft ? cx + 4 : cx - 4;
-      g.fillStyle(skinDark);
-      g.fillCircle(earX, cy - 7 + bob, 2);
-    }
-
-    // ── Hair ──────────────────────────────────────────────────────────
-    g.fillStyle(0x5d3e2a);
-    g.fillCircle(cx, cy - 11 + bob, 5);
-    g.fillRect(cx - 5, cy - 13 + bob, 11, 5);
-    if (direction !== 'up') {
-      // Front fringe
-      g.fillRect(cx - 5, cy - 10 + bob, 4, 3);
-      if (side) {
-        // Side fringe hangs toward face
-        const fringeX = facingLeft ? cx - 4 : cx + 1;
-        g.fillRect(fringeX, cy - 10 + bob, 3, 4);
-      }
-    }
-
-    // ── Face ──────────────────────────────────────────────────────────
-    if (direction !== 'up') {
-      g.fillStyle(0x2c1810);
-      if (direction === 'left') {
-        g.fillCircle(cx - 3, cy - 7 + bob, 1.2);
-        // Nose hint
-        g.fillStyle(skinDark);
-        g.fillRect(cx - 6, cy - 8 + bob, 1, 2);
-        g.fillStyle(0xc07060, 0.8);
-        g.fillRect(cx - 5, cy - 5 + bob, 3, 1);
-      } else if (direction === 'right') {
-        g.fillCircle(cx + 3, cy - 7 + bob, 1.2);
-        g.fillStyle(skinDark);
-        g.fillRect(cx + 5, cy - 8 + bob, 1, 2);
-        g.fillStyle(0xc07060, 0.8);
-        g.fillRect(cx + 2, cy - 5 + bob, 3, 1);
-      } else {
-        // Front: two eyes + mouth
-        g.fillCircle(cx - 2, cy - 7 + bob, 1.2);
-        g.fillCircle(cx + 2, cy - 7 + bob, 1.2);
-        // Eye whites
-        g.fillStyle(0xffffff, 0.6);
-        g.fillCircle(cx - 2, cy - 7.5 + bob, 0.7);
-        g.fillCircle(cx + 2, cy - 7.5 + bob, 0.7);
-        g.fillStyle(0xc07060, 0.8);
-        g.fillRect(cx - 2, cy - 5 + bob, 4, 1);
-      }
-    }
-
-    // Camera follow
+    const pose = {
+      direction: waking ? 'down' as const : direction,
+      heading: waking ? 0 : this.heading,
+      motion: this.playerMotion,
+      time: now,
+      gather,
+      carry: carrying,
+      rise: waking ? this.awakeningPose : 1,
+    };
+    if (!drawCastaway(g, cx, cy, pose)) drawPlayerArt(g, cx, cy, pose);
     this.scene.cameras.main.centerOn(cx, cy);
   }
 
@@ -2211,81 +2030,6 @@ export class GameManager {
     }
   }
 
-  // ── Lying-down / rising animation ────────────────────────────────
-  private renderPlayerLying(g: Phaser.GameObjects.Graphics, cx: number, cy: number, pose: number) {
-    g.clear();
-
-    // pose=0: lying flat (rotation=90°), pose=1: standing (rotation=0°)
-    // We simulate rotation by lerping coordinates
-    const angle = (1 - pose) * (Math.PI / 2); // 90° → 0°
-    const cosA = Math.cos(angle);
-    const sinA = Math.sin(angle);
-
-    // Helper: rotate a point around cx,cy and draw offset
-    const rot = (lx: number, ly: number): [number, number] => {
-      const rx = lx * cosA - ly * sinA;
-      const ry = lx * sinA + ly * cosA;
-      return [cx + rx, cy + ry];
-    };
-
-    // Shadow — stretches as player rises
-    g.fillStyle(0x000000, 0.22);
-    g.fillEllipse(cx + (1 - pose) * 4, cy + 10 * pose + 6 * (1 - pose),
-      18 + (1 - pose) * 8, 7 - (1 - pose) * 3);
-
-    // Legs
-    g.fillStyle(0x2c3e50);
-    const [lx1, ly1] = rot(-3, 8);
-    const [lx2, ly2] = rot(2,  8);
-    const [lx3, ly3] = rot(-3, 14);
-    const [lx4, ly4] = rot(2,  14);
-    g.fillTriangle(lx1, ly1, lx2, ly2, lx3, ly3);
-    g.fillStyle(0x1a252f);
-    g.fillTriangle(lx2, ly2, lx3, ly3, lx4, ly4);
-
-    // Body
-    g.fillStyle(0x2471a3);
-    const [bx1, by1] = rot(-5, -1);
-    const [bx2, by2] = rot( 5, -1);
-    const [bx3, by3] = rot( 5,  8);
-    const [bx4, by4] = rot(-5,  8);
-    g.fillTriangle(bx1, by1, bx2, by2, bx3, by3);
-    g.fillTriangle(bx1, by1, bx3, by3, bx4, by4);
-
-    // Arms
-    g.fillStyle(0xfde3a7);
-    const [ax1, ay1] = rot(-8, 0);
-    const [ax2, ay2] = rot(-5, 0);
-    const [ax3, ay3] = rot(-8, 6);
-    const [ax4, ay4] = rot(-5, 6);
-    g.fillTriangle(ax1, ay1, ax2, ay2, ax3, ay3);
-    g.fillTriangle(ax2, ay2, ax3, ay3, ax4, ay4);
-    const [ax5, ay5] = rot(5, 0);
-    const [ax6, ay6] = rot(8, 0);
-    const [ax7, ay7] = rot(5, 6);
-    const [ax8, ay8] = rot(8, 6);
-    g.fillTriangle(ax5, ay5, ax6, ay6, ax7, ay7);
-    g.fillTriangle(ax6, ay6, ax7, ay7, ax8, ay8);
-
-    // Head
-    g.fillStyle(0xfde3a7);
-    const [hx, hy] = rot(0, -7);
-    g.fillCircle(hx, hy, 6);
-
-    // Hair
-    g.fillStyle(0x5d3e2a);
-    g.fillCircle(hx, hy - 3, 5);
-
-    // Closed eyes (unconscious / waking) — only show when nearly lying
-    if (pose < 0.6) {
-      g.fillStyle(0x2c1810);
-      const [ex1, ey1] = rot(-2, -8);
-      const [ex2, ey2] = rot( 2, -8);
-      g.fillRect(ex1 - 2, ey1 - 0.5, 3, 1);
-      g.fillRect(ex2 - 2, ey2 - 0.5, 3, 1);
-    }
-  }
-
   // ── Fog of War ────────────────────────────────────────────────────
 
   private markExplored(px: number, py: number, radius: number) {
@@ -2303,11 +2047,11 @@ export class GameManager {
     }
   }
 
+  private fogKey = '';
+
   private updateFog(px: number, py: number, sightRadius: number) {
     const g = this.fogGraphics!;
     if (!g || !this.scene) return;
-
-    g.clear();
 
     const cam = this.scene.cameras.main;
     const tx0 = Math.max(0, Math.floor(cam.worldView.x / TS) - 1);
@@ -2320,6 +2064,12 @@ export class GameManager {
     const litCampfires = (useWorldStore.getState().world?.structures ?? [])
       .filter(s => s.type === 'campfire' && (s.fuel ?? 0) > 0);
 
+    const key = [px, py, sightRadius, cam.worldView.x, cam.worldView.y, cam.width, cam.height,
+      ...litCampfires.flatMap(fire => [fire.x, fire.y])].join(',');
+    if (key === this.fogKey) return;
+    this.fogKey = key;
+    g.clear();
+
     const isVisible = (tx: number, ty: number): boolean => {
       const dx = tx - px, dy = ty - py;
       if (dx * dx + dy * dy <= r2) return true;
@@ -2329,8 +2079,20 @@ export class GameManager {
       });
     };
 
+    // Feather only the visible side of the fog. Unseen tiles stay fully opaque.
+    const fog = 0x081820;
+    const edge = (x: number, y: number) => {
+      let gap = sightRadius - Math.hypot(x - px, y - py);
+      for (const fire of litCampfires) {
+        gap = Math.max(gap, CAMPFIRE_SIGHT - Math.hypot(x - fire.x, y - fire.y));
+      }
+      const width = Math.min(2.4, sightRadius * 0.32);
+      const p = Math.max(0, Math.min(1, 1 - gap / width));
+      return p * p * (3 - 2 * p);
+    };
+
     // Cover screen margins outside the tile range (world edges, camera overshoot)
-    g.fillStyle(0x000000, 1);
+    g.fillStyle(fog, 1);
     const worldPxW = WORLD_CONFIG.width  * TS;
     const worldPxH = WORLD_CONFIG.height * TS;
     // Left/right/top/bottom strips beyond the world
@@ -2343,13 +2105,22 @@ export class GameManager {
     if (cam.worldView.bottom > worldPxH)
       g.fillRect(cam.worldView.x, worldPxH, cam.worldView.width, cam.worldView.bottom - worldPxH);
 
-    // Draw dark segments row by row — merges contiguous dark tiles into one
-    // fillRect, keeping total draw calls to ~40 instead of ~700.
-    g.fillStyle(0x000000, 1);
+    // Merge contiguous dark tiles into one rectangle per segment.
+    g.fillStyle(fog, 1);
     for (let ty = ty0; ty <= ty1; ty++) {
       let segStart = -1;
       for (let tx = tx0; tx <= tx1; tx++) {
         const dark = !isVisible(tx, ty);
+        if (!dark) {
+          const a = edge(tx - 0.5, ty - 0.5), b = edge(tx + 0.5, ty - 0.5);
+          const c = edge(tx - 0.5, ty + 0.5), d = edge(tx + 0.5, ty + 0.5);
+          if (a + b + c + d > 0) {
+            if (this.game?.renderer.type === Phaser.CANVAS) g.fillStyle(fog, (a + b + c + d) / 4);
+            else g.fillGradientStyle(fog, fog, fog, fog, a, b, c, d);
+            g.fillRect(tx * TS, ty * TS, TS, TS);
+            g.fillStyle(fog, 1);
+          }
+        }
         if (dark && segStart === -1) {
           segStart = tx;
         } else if (!dark && segStart !== -1) {
@@ -2366,6 +2137,8 @@ export class GameManager {
 
   // ── Day/Night overlay ─────────────────────────────────────────────
 
+  private flames = new Map<string, Phaser.GameObjects.Image>();
+
   private updateFire() {
     const fg = this.fireGraphics;
     if (!fg || !this.scene) return;
@@ -2374,6 +2147,13 @@ export class GameManager {
     const campfires = useWorldStore.getState().world?.structures.filter(
       s => s.type === 'campfire'
     ) ?? [];
+
+    for (const [id, flame] of this.flames) {
+      if (!campfires.some(cf => cf.id === id && (cf.fuel ?? 0) > 0)) {
+        flame.destroy();
+        this.flames.delete(id);
+      }
+    }
 
     // Warmth glow circles — drawn at depth 1, behind all objects
     const wg = this.warmthGraphics;
@@ -2399,7 +2179,7 @@ export class GameManager {
 
     for (const cf of campfires) {
       const wx = cf.x * TS + TS / 2;
-      const wy = cf.y * TS + TS - 6;
+      const wy = cf.y * TS + TS - 10;
 
       // Cull off-screen
       const sx = wx - cam.scrollX;
@@ -2409,50 +2189,21 @@ export class GameManager {
       const hasFuel = (cf.fuel ?? 0) > 0;
 
       if (hasFuel) {
-        // === BURNING: animated flame tongues + sparks ===
-        const f1 = Math.sin(t / 120 + cf.x) * 0.5 + 0.5;      // fast flicker
-        const f2 = Math.sin(t / 200 + cf.y * 2) * 0.5 + 0.5;   // slow sway
-        const f3 = Math.sin(t / 80  + cf.x * 3) * 0.5 + 0.5;   // very fast
-
-        // Outer flame (orange)
-        const h1 = 14 + 5 * f1;
-        const w1 = 7  + 2 * f2;
-        fg.fillStyle(0xff6600, 0.85);
-        fg.fillEllipse(wx - 2 + f2 * 3, wy - h1 / 2, w1, h1);
-        fg.fillEllipse(wx + 3 - f1 * 3, wy - h1 / 2 + 2, w1 - 2, h1 - 3);
-
-        // Mid flame (bright orange)
-        const h2 = 10 + 4 * f2;
-        fg.fillStyle(0xff9900, 0.90);
-        fg.fillEllipse(wx + f3 * 2 - 1, wy - h2 / 2 - 2, 6, h2);
-
-        // Inner flame (yellow)
-        const h3 = 7 + 3 * f3;
-        fg.fillStyle(0xffdd00, 0.95);
-        fg.fillEllipse(wx + f1 * 2 - 1, wy - h3 / 2 - 4, 4, h3);
-
-        // Hot core (white-yellow)
-        fg.fillStyle(0xfff5aa, 0.8);
-        fg.fillEllipse(wx, wy - 8, 3, 5 + f1 * 2);
-
-        // Sparks — 4 particles at different phases
-        for (let i = 0; i < 4; i++) {
-          const phase = (t / 600 + i * 0.25) % 1;         // 0→1 rising cycle
-          const sparkX = wx + Math.sin(t / 300 + i * 1.8) * 5;
-          const sparkY = wy - 8 - phase * 18;              // rises 18px
-          const sparkAlpha = phase < 0.6 ? 0.9 : (1 - phase) / 0.4 * 0.9; // fade out top
-          fg.fillStyle(0xffaa00, sparkAlpha);
-          fg.fillCircle(sparkX, sparkY, 1.2 - phase * 0.8);
+        let flame = this.flames.get(cf.id);
+        if (!flame) {
+          flame = this.scene.add.image(wx, wy, 'island-fire', 0).setOrigin(.5, 156/192);
+          this.flames.set(cf.id, flame);
         }
+        const offset = cf.x * 17 + cf.y * 7;
+        flame.setFrame((Math.floor(t / 32) + offset) % 64).setPosition(wx, wy)
+          .setDepth(this.objectDepth(cf.x, cf.y)+.2).setDisplaySize(39,58.5);
 
-        // Smoke wisps (grey, rising slow)
-        for (let i = 0; i < 2; i++) {
-          const phase = (t / 1200 + i * 0.5) % 1;
-          const smokeX = wx + Math.sin(t / 800 + i * 2) * 4;
-          const smokeY = wy - 20 - phase * 14;
-          const smokeAlpha = phase < 0.4 ? phase / 0.4 * 0.18 : (1 - phase) / 0.6 * 0.18;
-          fg.fillStyle(0xaaaaaa, smokeAlpha);
-          fg.fillCircle(smokeX, smokeY, 2 + phase * 3);
+        for (let i = 0; i < 7; i++) {
+          const phase = (t / (820 + 117*i) + i*.381 + offset) % 1;
+          const sx = wx + Math.sin(i*15 + phase*5) * 4 + phase*6;
+          const sy = wy - 4 - phase * (18 + i*3);
+          fg.fillStyle(i%2 ? 0xffc246 : 0xff7726, Math.sin(Math.PI*phase)*.86);
+          fg.fillEllipse(sx,sy,.85,1.35);
         }
 
         // Steam when raining on burning fire
@@ -2608,7 +2359,7 @@ export class GameManager {
       E: Phaser.Input.Keyboard.KeyCodes.E,
       F: Phaser.Input.Keyboard.KeyCodes.F,
       SHIFT: Phaser.Input.Keyboard.KeyCodes.SHIFT,
-    }) as any;
+    }, false) as any; // Keep browser text input intact in the recipe search.
 
     this.keys.SPACE.on('down', () => { this.keyPressed.space = true; });
     this.keys.E.on('down', () => { this.keyPressed.e = true; });
@@ -2624,26 +2375,48 @@ export class GameManager {
            py > v.y - margin && py < v.bottom + margin;
   }
 
-  private updateWorldVisibility() {
+  private canopy=new Canopy();
+  private updateWorldVisibility(delta=16) {
     const world = useWorldStore.getState().world;
     if (!this.scene || !world) return;
+    const hour = (useGameStore.getState().elapsedTime % DAY_DURATION_MS) / DAY_DURATION_MS * 24;
+    this.canopy.clean();
+    const revealPlayer = (sprite:Phaser.GameObjects.Image) =>
+      this.canopy.reveal(sprite,this.playerPx+TS/2,this.playerPy+TS/2,delta);
     // Graphics replay their geometry even offscreen; include overhanging crowns and shadows.
     const margin = 8 * TS;
-    for (const resource of world.resources) {
-      const treeMargin = resource.type === 'large_tree' || resource.type === 'banyan_tree' ? 11 * TS : margin;
-      this.resourceObjects.get(resource.id)?.setVisible(
-        this.isInViewport(resource.x * TS, resource.y * TS, treeMargin)
-      );
+    const v = this.scene.cameras.main.worldView;
+    const key = [Math.floor(v.x/TS),Math.floor(v.y/TS),v.width,v.height].join(',');
+    if (key !== this.viewKey) {
+      this.viewKey = key;
+      this.visibleResources = world.resources.filter(resource => {
+        const object = this.resourceObjects.get(resource.id);
+        if (!object) return false;
+        const extra = resource.type === 'large_tree' || resource.type === 'banyan_tree' ? 4*TS : TS;
+        object.setVisible(this.isInViewport(resource.x*TS,resource.y*TS,margin+extra));
+        return object.visible;
+      });
+    }
+    for (const resource of this.visibleResources) {
+      const object = this.resourceObjects.get(resource.id);
+      if (!object || !(object instanceof Phaser.GameObjects.Image)) continue;
+      if (object.displayHeight > 70) revealPlayer(object);
+      if (resource.type === 'fern') {
+        const dew = hour >= 7 && hour < 9 && !this.dewHarvestedFerns.has(`${resource.x},${resource.y}`);
+        const art = floraTexture(this.scene, 'fern', artHash(resource.x, resource.y), Number(dew), 1);
+        if (art && object.texture.key !== art.key) object.setTexture(art.key).setOrigin(art.originX, art.originY);
+      }
     }
     for (const meta of this.jungleCanopyMeta.values()) {
       meta.g.setVisible(this.isInViewport(meta.tx * TS, meta.ty * TS, margin));
+      if (meta.g.visible && meta.g instanceof Phaser.GameObjects.Image) revealPlayer(meta.g);
     }
   }
 
   private onUpdate(rawDelta: number) {
     const state = useGameStore.getState();
     if (!this.scene || state.isPaused || state.phase !== 'playing' || document.hidden) return;
-    this.updateWorldVisibility();
+    this.updateWorldVisibility(Math.min(100,rawDelta));
     this.updateConstructionArt();
 
     // Skip frames after tab return to let WebGL context stabilise
@@ -2656,10 +2429,7 @@ export class GameManager {
     const delta = Math.min(rawDelta, 100);
     const buildJob = useCraftingStore.getState().job?.building;
     if (buildJob) {
-      const carrying = buildJob.siteId && findSite(buildJob.siteId)?.phase === 'carry';
-      const movement = this.keys && ['A', 'D', 'W', 'S', 'LEFT', 'RIGHT', 'UP', 'DOWN'].some(k => this.keys![k].isDown);
-      const state = useGameStore.getState();
-      if ((!carrying && movement) || this.keyPressed.space || this.keyPressed.e || this.keyPressed.f || state.showSleepMenu || state.isAwakening || state.craftingOpen || state.gatherMenuOpen || state.placementMode) useCraftingStore.getState().cancel();
+      if (this.keyPressed.space || this.keyPressed.e || this.keyPressed.f || state.showSleepMenu || state.isAwakening || state.craftingOpen || state.gatherMenuOpen || state.placementMode) useCraftingStore.getState().cancel();
     }
     this.craftingDelta += delta;
     if (this.craftingDelta >= (buildJob ? 500 : 100)) {
@@ -2669,13 +2439,15 @@ export class GameManager {
 
     // Placement preview — blocks movement while active
     const pm = useGameStore.getState().placementMode;
+    this.loot.hide(!!pm || state.isAwakening);
     if (pm) {
+      this.approach=undefined;
       this.updatePlacementPreview(pm.recipeId);
       return; // no movement/interaction while placing
     }
     if (this.placementGraphics) this.placementGraphics.clear();
 
-    this.updateAwakening(delta);
+    this.updateAwakening(Math.min(rawDelta, 350));
     const awakening = useGameStore.getState().isAwakening;
 
     // Gameplay only when not awakening
@@ -2693,11 +2465,11 @@ export class GameManager {
       this.updatePlayerMovement(delta);
     }
 
-    this.gameLoop.update(delta);
+    if (!awakening) this.gameLoop.update(delta);
     const tick = this.gameLoop.isTickReady();
 
     if (!awakening) {
-      if (!useGameStore.getState().craftingOpen) {
+      if (!state.craftingOpen && !state.techbaumOpen && !useJournalStore.getState().isOpen) {
         this.gatherResource();
         this.interactStructure();
       } else {
@@ -2717,7 +2489,7 @@ export class GameManager {
     if (this.isRaining) this.updateRain(delta);
 
     // Always render
-    this.renderPlayer();
+    this.renderPlayer(delta);
     const elapsed = useGameStore.getState().elapsedTime;
     this.updateDayNight(elapsed);
     if (!awakening) this.updateFire();
@@ -2732,13 +2504,18 @@ export class GameManager {
       }
     }
 
-    // Fog — always runs, uses awakening sight override during sequence
+    // The camera reveals the starting area without changing the gameplay sight radius.
     {
       const { x, y } = usePlayerStore.getState().player;
-      const overrideSight = this.awakeningOverrideSight();
-      const sight = overrideSight !== null ? overrideSight : this.getSightRadius(elapsed);
-      if (sight > 0 && (tick || overrideSight !== null)) this.markExplored(x, y, sight);
+      if (this.surfGraphics && this.cachedWorld) this.surf.update(this.surfGraphics, this.cachedWorld.tileMap, TS, x, y, delta);
+      const world = useWorldStore.getState().world;
+      if (world) this.sounds.update(this.scene.time.now, world, this.playerPx/TS, this.playerPy/TS,
+        this.surf.proximity, this.getNightFactor(elapsed), this.isRaining);
+      const sight = this.getSightRadius(elapsed);
+      if (tick || state.isAwakening && !awakening) this.markExplored(x, y, sight);
       this.updateFog(x, y, sight);
+      const finds = awakening ? [] : [...this.visibleResources.filter(looseItem), ...(world?.droppedItems ?? [])];
+      this.loot.update(this.scene.cameras.main,finds,this.playerPx/TS,this.playerPy/TS,sight,this.approach?.find.id ?? '');
     }
   }
 
@@ -2788,18 +2565,6 @@ export class GameManager {
         return;
       }
     }
-  }
-
-  // Returns the sight radius override during awakening (0 = not awakening)
-  awakeningOverrideSight(): number | null {
-    if (!useGameStore.getState().isAwakening) return null;
-    const t = this.awakeningTimer;
-    // Phase 1+2 (0–4000ms): sight = 0
-    if (t < 4000) return 0;
-    // Phase 3 (4000–16000ms): sight grows 0 → SIGHT_DAY over 12s
-    const p = Math.min(1, (t - 4000) / 12000);
-    const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-    return Math.round(eased * SIGHT_DAY);
   }
 
   private initRainDrops() {
@@ -2887,8 +2652,8 @@ export class GameManager {
       if (drop.x > W + 10) drop.x -= W + 20;
 
       // Skip drops that fall under jungle canopy
-      const worldX = drop.x + cam.worldView.x;
-      const worldY = drop.y + cam.worldView.y;
+      const worldX = drop.x + cam.scrollX;
+      const worldY = drop.y + cam.scrollY;
       const tileKey = `${Math.floor(worldX / TS)},${Math.floor(worldY / TS)}`;
       if (this.jungleCanopyCoveredTiles.has(tileKey)) continue;
 
@@ -2966,7 +2731,7 @@ export class GameManager {
 
   private playThunder() {
     try {
-      const ctx = this.getRainCtx();
+      const ctx = Howler.ctx;
       const dur = 1.5 + Math.random() * 1.5;
       const buf = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
       const data = buf.getChannelData(0);
@@ -2981,21 +2746,14 @@ export class GameManager {
       lpf.frequency.value = 180;
       const gain = ctx.createGain();
       gain.gain.value = 0.5;
-      src.connect(lpf); lpf.connect(gain); gain.connect(ctx.destination);
+      src.connect(lpf); lpf.connect(gain); gain.connect(musicManager.effects!);
       src.start();
     } catch {}
   }
 
-  private rainAudioCtx: AudioContext | null = null;
-
-  private getRainCtx(): AudioContext {
-    if (!this.rainAudioCtx) this.rainAudioCtx = new AudioContext();
-    return this.rainAudioCtx;
-  }
-
   private updateRainSound(alpha: number) {
     try {
-      const ctx = this.getRainCtx();
+      const ctx = Howler.ctx;
       if (alpha > 0.01) {
         if (!this.rainGainNode) {
           // White noise buffer
@@ -3015,7 +2773,7 @@ export class GameManager {
           gain.gain.value = 0;
           src.connect(filter);
           filter.connect(gain);
-          gain.connect(ctx.destination);
+          gain.connect(musicManager.effects!);
           src.start();
           this.rainAudioNode = src;
           this.rainGainNode = gain;
@@ -3024,7 +2782,7 @@ export class GameManager {
       } else if (this.rainGainNode) {
         this.rainGainNode.gain.setTargetAtTime(0, ctx.currentTime, 0.5);
         setTimeout(() => {
-          try { (this.rainAudioNode as AudioBufferSourceNode)?.stop(); } catch {}
+          try { this.rainAudioNode?.stop(); } catch {}
           this.rainAudioNode = null;
           this.rainGainNode = null;
         }, 2000);
@@ -3069,57 +2827,20 @@ export class GameManager {
   }
 
   private updateAwakening(delta: number) {
-    if (!useGameStore.getState().isAwakening) return;
-    this.awakeningTimer += delta;
-    const t = this.awakeningTimer;
-    const store = useGameStore.getState();
-
-    // Phase 1 (0–2000ms): overlay schwarz, Spieler liegt
-    if (t < 2000) {
-      this.awakeningOverlay?.setAlpha(1);
-      this.awakeningPose = 0;
-      store.setAwakeningBlur(0);
-      return;
+    const game = useGameStore.getState();
+    if (!game.isAwakening) return;
+    const clock = useIntroClock.getState();
+    const ms = Math.min(INTRO_MS, clock.ms + delta);
+    this.awakeningPose = awakeningFrame(ms).rise;
+    this.keyPressed = { space: false, e: false, f: false };
+    if (ms === INTRO_MS) {
+      game.setAwakening(false);
+      // Refresh pointer coordinates after React removes the camera transform.
+      requestAnimationFrame(() => this.game?.scale.updateBounds());
+      useIntroClock.setState({ ms });
+    } else {
+      useIntroClock.setState({ ms });
     }
-
-    // Phase 2 (2000–4000ms): overlay blendet schnell aus — Spieler liegt sichtbar
-    if (t < 4000) {
-      const p = (t - 2000) / 2000;
-      const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-      this.awakeningOverlay?.setAlpha(Math.max(0, 1 - eased));
-      this.awakeningPose = 0;
-      store.setAwakeningBlur(0);
-      return;
-    }
-
-    // Overlay weg ab Phase 3
-    if (this.awakeningOverlay) {
-      this.awakeningOverlay.setAlpha(0);
-      this.awakeningOverlay.destroy();
-      this.awakeningOverlay = null;
-    }
-
-    // Phase 3 (4000–13000ms): Fog öffnet sich + Blur löst sich auf, Spieler liegt noch
-    if (t < 13000) {
-      this.awakeningPose = 0;
-      const blurP = Math.min(1, (t - 4000) / 9000);
-      store.setAwakeningBlur(Math.max(0, 8 * (1 - blurP)));
-      return;
-    }
-
-    // Phase 4 (13000–16000ms): Spieler steht auf — Welt bereits sichtbar
-    if (t < this.AWAKENING_DURATION) {
-      const riseP = (t - 13000) / 3000;
-      const riseEased = riseP < 0.5 ? 2 * riseP * riseP : 1 - Math.pow(-2 * riseP + 2, 2) / 2;
-      this.awakeningPose = riseEased;
-      store.setAwakeningBlur(0);
-      return;
-    }
-
-    // Fertig
-    this.awakeningPose = 1;
-    store.setAwakeningBlur(0);
-    store.setAwakening(false);
   }
 
   private updateSpearLunge(delta: number) {
@@ -3209,6 +2930,7 @@ export class GameManager {
             boar.state = 'dead';
             boar.deadAt = Date.now();
             boar.g.clear();
+            if (drawWildBoar(boar)) continue;
             const g = boar.g;
             g.fillStyle(0x000000, 0.25); g.fillEllipse(boar.px, boar.py + 10, 36, 8);
             g.fillStyle(0x5a2008);       g.fillEllipse(boar.px, boar.py + 4, 34, 14);
@@ -3221,7 +2943,7 @@ export class GameManager {
     // Draw spear extending from player toward cursor
     const g = lunge.g;
     g.clear();
-    g.setDepth(Math.floor(this.playerPy / TS) * 1000 + 3);
+    g.setDepth(this.playerPy / TS * 1000 + 3);
 
     // shaft base offset
     const baseX = playerCx - cos * 4;
@@ -3294,9 +3016,31 @@ export class GameManager {
     }
   }
 
+  private placeCampAnimals() {
+    const place = (a: (typeof this.crabs | typeof this.boars | typeof this.turtles)[number], x: number, y: number) => {
+      a.px = a.targetPx = (x + 0.5) * TS;
+      a.py = a.targetPy = (y + 0.5) * TS;
+      a.facingLeft = x > 81;
+      a.g.setDepth(y * 1000 + 2);
+    };
+    if (this.crabs.length) {
+      place(this.crabs[0], 78, 210);
+      this.drawCrab(this.crabs[0]);
+    }
+    if (this.turtles.length) {
+      place(this.turtles[0], 80, 210);
+      this.drawTurtle(this.turtles[0]);
+    }
+    if (this.boars.length) {
+      place(this.boars[0], 87, 206);
+      this.drawBoar(this.boars[0]);
+    }
+  }
+
   private drawTurtle(turtle: typeof this.turtles[0]) {
     const g = turtle.g;
     g.clear();
+    if (drawBeachAnimal(turtle, 'turtle')) return;
     const x = 0, y = 0;
     const hiding = turtle.state === 'hiding';
 
@@ -3411,7 +3155,7 @@ export class GameManager {
       }
 
       const tInView = this.isInViewport(turtle.px, turtle.py);
-      turtle.g.setVisible(tInView);
+      showActor(turtle.g, tInView);
       if (tInView) {
         turtle.g.setDepth(Math.floor(turtle.py / TS) * 1000 + 2);
         this.drawTurtle(turtle);
@@ -3457,6 +3201,7 @@ export class GameManager {
   private drawCrab(crab: typeof this.crabs[0]) {
     const g = crab.g;
     g.clear();
+    if (drawBeachAnimal(crab, 'crab')) return;
     const x = 0, y = 0;
     const flip = crab.facingLeft ? -1 : 1;
 
@@ -3594,7 +3339,7 @@ export class GameManager {
 
       // ── Redraw ─────────────────────────────────────────
       const cInView = this.isInViewport(crab.px, crab.py);
-      crab.g.setVisible(cInView);
+      showActor(crab.g, cInView);
       if (cInView) {
         crab.g.setDepth(Math.floor(crab.py / TS) * 1000 + 2);
         this.drawCrab(crab);
@@ -3689,7 +3434,7 @@ export class GameManager {
 
     const pm = useGameStore.getState().placementMode;
     const reason = planConstruction(recipeId, tx, ty, pm?.sourceId, !!pm?.sourceId);
-    useCraftingStore.setState({ message: reason ?? 'Bauplan gesetzt. Direkt daneben Material uebernehmen und Bauen waehlen.' });
+    useCraftingStore.setState({ message: reason ?? '' });
     if (!reason) {
       const site = useWorldStore.getState().world?.constructionSites?.at(-1);
       useGameStore.setState({ constructionSelected: site?.id ?? null });
@@ -3753,7 +3498,11 @@ export class GameManager {
   }
 
   private updatePlayerMovement(delta: number) {
-    if (useGameStore.getState().craftingOpen) { this.isMoving = false; return; }
+    this.distanceMoved = 0;
+    this.isSprinting = false;
+    const ui = useGameStore.getState();
+    if (ui.craftingOpen || ui.techbaumOpen || ui.showSleepMenu || ui.campfireModalId || ui.storageBoxId ||
+        ui.palmShelterModalId || useJournalStore.getState().isOpen) { this.approach=undefined; this.isMoving = false; return; }
     if (!this.keys) return;
     const { player, movePlayer, setDirection, updateStats } = usePlayerStore.getState();
     const worldState = useWorldStore.getState();
@@ -3767,8 +3516,6 @@ export class GameManager {
     // Stumble freeze — block all movement during stumble
     if (this.stumbleFreezeMs > 0) {
       this.isMoving = false;
-      this.walkFrame = 0;
-
       return;
     }
 
@@ -3802,12 +3549,29 @@ export class GameManager {
     if (this.keys.W.isDown || this.keys.UP.isDown) vy = -1;
     else if (this.keys.S.isDown || this.keys.DOWN.isDown) vy = 1;
 
-    this.isMoving = vx !== 0 || vy !== 0;
-    if (!this.isMoving) {
-      this.walkFrame = 0;
-
-      return;
+    if(vx || vy || ui.gatherMenuOpen || ui.pickupMenuOpen || this.keyPressed.space || this.keyPressed.e || this.keyPressed.f) this.approach=undefined;
+    let limit=SPEED*delta/1000;
+    if(this.approach){
+      const {find,points}=this.approach;
+      const x=this.playerPx+TS/2, y=this.playerPy+TS/2;
+      if(Math.hypot(x/TS-find.x-.5,y/TS-find.y-.5)<=.98 &&
+          worldState.world?.tileMap[player.y][player.x].elevation===worldState.world?.tileMap[find.y][find.x].elevation){
+        this.approach=undefined;
+        this.isMoving=false;
+        this.takeLoot(find);
+        return;
+      }
+      while(points.length && Math.hypot(points[0].x-x,points[0].y-y)<.2)points.shift();
+      if(!points.length || this.approach.stuck>350){
+        this.approach=undefined;
+        this.spawnFloatingText('Weg versperrt',player.x,player.y);
+      }else{
+        vx=points[0].x-x;vy=points[0].y-y;
+        limit=Math.min(limit,Math.hypot(vx,vy));
+      }
     }
+    this.isMoving = vx !== 0 || vy !== 0;
+    if (!this.isMoving) return;
 
     // Close gather menu on movement
     if (useGameStore.getState().gatherMenuOpen) {
@@ -3816,79 +3580,47 @@ export class GameManager {
 
     const previousPx = this.playerPx, previousPy = this.playerPy;
 
-    // Normalize diagonal
-    if (vx !== 0 && vy !== 0) { vx *= 0.707; vy *= 0.707; }
-    vx *= SPEED * delta / 1000;
-    vy *= SPEED * delta / 1000;
+    const step=limit/Math.hypot(vx,vy);
+    vx *= step;
+    vy *= step;
 
-    // Try X movement — check tile at leading edge
-    const newPx = this.playerPx + vx;
-    const edgeTileX = Math.floor((newPx + (vx > 0 ? TS - 1 : 0)) / TS);
-    const curTileY = Math.floor((this.playerPy + TS / 2) / TS);
-    const curTileXforY = Math.floor((this.playerPx + TS / 2) / TS);
-    const playerTile = worldState.getTile(curTileXforY, curTileY);
-    const targetXTile = worldState.getTile(edgeTileX, curTileY);
-    if (this.canMoveTo(playerTile, targetXTile)) {
-      this.playerPx = Math.max(0, Math.min((WORLD_CONFIG.width - 1) * TS, newPx));
-    }
-
-    // Try Y movement
-    const curTileX = Math.floor((this.playerPx + TS / 2) / TS);
-    const newPy = this.playerPy + vy;
-    const edgeTileY = Math.floor((newPy + (vy > 0 ? TS - 1 : 0)) / TS);
-    const targetYTile = worldState.getTile(curTileX, edgeTileY);
-    if (this.canMoveTo(playerTile, targetYTile)) {
-      this.playerPy = Math.max(0, Math.min((WORLD_CONFIG.height - 1) * TS, newPy));
-    }
-
-    // Sub-tile collision — trees (trunk) + rocks — uses pre-built cache, O(local) not O(all)
-    const PLAYER_R = 6;
-    const playerCx = this.playerPx + TS / 2;
-    const playerCy = this.playerPy + TS / 2;
-    const CHECK_PX = (PLAYER_R + 13 + 4) * 2; // max interaction range in px
-    for (const b of this.solidBlockers) {
-      const dx = playerCx - b.cx;
-      if (Math.abs(dx) > CHECK_PX) continue;
-      const dy = playerCy - b.cy;
-      if (Math.abs(dy) > CHECK_PX) continue;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      const minDist = PLAYER_R + b.r;
-      if (dist < minDist && dist > 0) {
-        const push = (minDist - dist) / dist;
-        this.playerPx += dx * push;
-        this.playerPy += dy * push;
-      }
-    }
-
-    // Update tile position in store when crossing tile boundary
-    const newTileX = Math.floor(this.playerPx / TS);
-    const newTileY = Math.floor(this.playerPy / TS);
+    const next = this.collision.move({ x:previousPx + TS/2, y:previousPy + TS/2 }, vx, vy);
+    this.playerPx = next.x - TS/2;
+    this.playerPy = next.y - TS/2;
+    const newTileX = Math.floor(next.x / TS);
+    const newTileY = Math.floor(next.y / TS);
     if (newTileX !== player.x || newTileY !== player.y) {
       movePlayer(newTileX, newTileY);
       const weightStaminaCost = loadRatio > 0.7 ? (isSprinting ? 1.8 : 0.9) : (isSprinting ? 1.0 : 0.5);
       updateStats({ stamina: Math.max(0, player.stats.stamina - weightStaminaCost) });
     }
 
-    // Footstep sounds — trigger every STEP_DISTANCE px
+    // A footfall per half-cycle at both walking and sprinting speeds.
     const distMoved = Math.hypot(this.playerPx - previousPx, this.playerPy - previousPy);
+    if(this.approach)this.approach.stuck=distMoved<.01?this.approach.stuck+delta:0;
+    this.distanceMoved = distMoved;
     this.isMoving = distMoved > 0.01;
-    this.walkFrame = this.isMoving ? (this.walkFrame + distMoved / 5) % 8 : 0;
+    this.isSprinting = this.isMoving && isSprinting;
+    const stride = 20 + 6*this.playerMotion.run;
     this.footstepAccum += distMoved;
-    if (this.footstepAccum >= this.STEP_DISTANCE) {
-      this.footstepAccum = 0;
-      const tileType = useWorldStore.getState().getTile(
-        Math.floor(this.playerPx / TS),
-        Math.floor(this.playerPy / TS)
-      )?.type ?? 'grass';
-      this.footstepAudio.play(FootstepAudio.surface(tileType));
+    if (this.footstepAccum >= stride) {
+      this.footstepAccum %= stride;
+      const tile = worldState.getTile(Math.round(this.playerPx / TS), Math.round(this.playerPy / TS));
+      this.sounds.play(stepFor(tile?.type ?? 'grass', !!tile?.isRamp), this.isSprinting);
     }
 
+    // Follow sliding motion. Turn through intermediate angles on reversals.
+    const target = this.isMoving
+      ? Math.atan2(this.playerPx - previousPx, this.playerPy - previousPy)
+      : Math.atan2(vx, vy);
+    const diff = target - this.heading;
+    const turn = Math.atan2(Math.sin(diff), Math.cos(diff));
+    const angle = this.heading + Math.sign(turn) * Math.min(Math.abs(turn), delta * .026);
+    this.heading = Math.atan2(Math.sin(angle), Math.cos(angle));
+
     // Direction from dominant axis
-    if (Math.abs(vx) >= Math.abs(vy)) {
-      setDirection(vx < 0 ? 'left' : 'right');
-    } else {
-      setDirection(vy < 0 ? 'up' : 'down');
-    }
+    const direction = Math.abs(vx) >= Math.abs(vy) ? vx < 0 ? 'left' : 'right' : vy < 0 ? 'up' : 'down';
+    if (direction !== player.direction) setDirection(direction);
   }
 
   private onGameTick() {
@@ -4281,7 +4013,12 @@ export class GameManager {
     })();
 
     const currentStamina = usePlayerStore.getState().player.stats.stamina ?? 0;
-    if (currentStamina < cost.stamina) return;
+    if (!cost) return;
+    const count = action==='pickup' ? Math.min(resource.quantity,Math.floor(currentStamina/cost.stamina)) : 1;
+    if (currentStamina < cost.stamina) {
+      if(action==='pickup')this.spawnFloatingText('Zu erschöpft',player.x,player.y);
+      return;
+    }
 
     // iron_ore still requires a pickaxe
     if (resource.type === 'iron_ore' && !anyPick) return;
@@ -4304,8 +4041,8 @@ export class GameManager {
       }
     }
 
-    const timeCost    = cost.time;
-    const staminaCost = cost.stamina;
+    const timeCost    = cost.time * count;
+    const staminaCost = cost.stamina * count;
 
     // Hard tool gates
     if ((resource.type === 'large_tree' || resource.type === 'banyan_tree') && !anyAxe) {
@@ -4440,12 +4177,7 @@ export class GameManager {
                    : resource.type === 'cacao_tree'         ? 'food'
                    : resource.type;
 
-    // Mining sound for hard materials
-    const isMineType = ['stone', 'iron_ore', 'obsidian', 'granite'].includes(resource.type);
-    if (isMineType) this.playMiningSound(resource.type === 'obsidian' || resource.type === 'iron_ore');
-
-    // Always 1 per click
-    const amount = Math.min(1, resource.quantity);
+    const amount = Math.min(count, resource.quantity);
     if (addToInventory(giveType, amount)) {
       if (resource.type !== 'spring') worldState.harvestResource(resource.id, amount);
 
@@ -4475,7 +4207,11 @@ export class GameManager {
       }
 
       // Award gather skill XP
-      this.gatherPoseUntil = (this.scene?.time.now ?? 0) + 240;
+      const mining = ['stone', 'iron_ore', 'obsidian', 'granite'].includes(resource.type);
+      const chopping = action !== 'coconut' && ['wood','large_tree','palm_tree','bamboo','banyan_tree'].includes(resource.type);
+      if(action==='pickup')this.sounds.pickup(giveType);
+      else this.sounds.play(mining ? 'stone' : chopping ? 'axe' : 'gather');
+      this.gatherPoseUntil = (this.scene?.time.now ?? 0) + GATHER_POSE_MS;
       const gatherGrant = GATHER_SKILL_XP[giveType] ?? GATHER_SKILL_XP[resource.type];
       if (gatherGrant) {
         usePlayerStore.getState().gainSkillXp(gatherGrant.skill, gatherGrant.xp);
@@ -4496,9 +4232,9 @@ export class GameManager {
           ? `+${amount} Baumharz 🫙`
           : action === 'sticks'
             ? `+${amount} Äste 🌿`
-            : `+${amount} ${giveType}`;
+            : `+${amount} ${lootName(giveType)}`;
       this.spawnFloatingText(label, player.x, player.y);
-    }
+    } else if(action==='pickup') this.spawnFloatingText('Rucksack voll',player.x,player.y);
   }
 
   // ── Interact with structure (E key) ──────────────────────────────
@@ -4625,7 +4361,7 @@ export class GameManager {
 
     // Use scene input to detect held space
     const spaceDown = this.scene?.input?.keyboard?.checkDown(
-      this.scene.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE), 0
+      this.keys.SPACE, 0
     );
 
     if (spaceDown) {
@@ -4664,50 +4400,54 @@ export class GameManager {
 
   // ── Mouse hover ───────────────────────────────────────────────────
 
+  private loot: IslandLoot;
+  private approach?: {find: Find; points: {x:number;y:number}[]; stuck:number};
+
+  private chooseLoot(find:Find){
+    const ui=useGameStore.getState();
+    if(ui.isPaused || ui.isAwakening || ui.placementMode || ui.craftingOpen || ui.techbaumOpen) return;
+    if(ui.gatherMenuOpen)ui.closeGatherMenu();
+    if(ui.pickupMenuOpen)ui.closePickupMenu();
+    const points=this.collision.approach({x:this.playerPx+TS/2,y:this.playerPy+TS/2}, find);
+    this.approach=points ? {find,points,stuck:0} : undefined;
+    if (!points) this.spawnFloatingText('Kein freier Weg',find.x,find.y);
+  }
+
+  private takeLoot(find:Find){
+    const store=useWorldStore.getState();
+    const world=store.world;
+    if(!world)return;
+    const {player,addToInventory}=usePlayerStore.getState();
+    if(Math.hypot(this.playerPx/TS-find.x,this.playerPy/TS-find.y)>1 ||
+       world.tileMap[player.y][player.x].elevation!==world.tileMap[find.y][find.x].elevation) return;
+    if ('type' in find){
+      const res=world.resources.find(r=>r.id===find.id);
+      if(res && looseItem(res))this.executeGather(res,player,addToInventory,store,'pickup');
+    } else {
+      const drop=world.droppedItems.find(d=>d.id===find.id);
+      if(!drop)return;
+      if(!addToInventory(drop.resourceId,drop.quantity,itemCondition(drop))){
+        this.spawnFloatingText('Rucksack voll',player.x,player.y);return;
+      }
+      store.pickupDroppedItem(drop.id);
+      this.sounds.pickup(drop.resourceId);
+      this.spawnFloatingText('+'+drop.quantity+' '+lootName(drop.resourceId),player.x,player.y);
+      this.gatherPoseUntil=(this.scene?.time.now ?? 0)+GATHER_POSE_MS;
+    }
+  }
+
   private updateHover() {
     if (!this.scene) return;
     const pointer = this.scene.input.activePointer;
     const world = useWorldStore.getState().world;
     if (!world) return;
 
-    const wx = pointer.worldX;
-    const wy = pointer.worldY;
+    const {x: wx, y: wy} = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
     const tx = Math.floor(wx / TS);
     const ty = Math.floor(wy / TS);
 
-    const res = world.resources.find(r => r.x === tx && r.y === ty && r.quantity > 0 && r.type !== 'grass_tuft') ?? null;
-    useGameStore.getState().setHoveredResource(res);
-  }
-
-  // ── Mining sound (Web Audio API, no asset files needed) ──────────
-
-  private playMiningSound(hard = false) {
-    try {
-      const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      // Impact thud
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(hard ? 320 : 220, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(hard ? 60 : 40, ctx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.28, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
-      osc.connect(gain); gain.connect(ctx.destination);
-      osc.start(); osc.stop(ctx.currentTime + 0.18);
-      // Metallic noise burst
-      const sr = ctx.sampleRate;
-      const buf = ctx.createBuffer(1, Math.floor(sr * 0.06), sr);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1);
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      const g2 = ctx.createGain();
-      g2.gain.setValueAtTime(hard ? 0.18 : 0.12, ctx.currentTime);
-      g2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.06);
-      src.connect(g2); g2.connect(ctx.destination);
-      src.start();
-      setTimeout(() => ctx.close(), 400);
-    } catch (_) {}
+    const res = this.visibleResources.find(r => r.x === tx && r.y === ty && r.quantity > 0 && r.type !== 'grass_tuft') ?? null;
+    useGameStore.getState().setHoveredResource(res && looseItem(res) ? null : res);
   }
 
   // ── Floating text popup ───────────────────────────────────────────
@@ -4728,6 +4468,10 @@ export class GameManager {
   }
 
   destroy() {
+    this.canopy.clean(true);
+    this.loot.destroy();
+    this.resizeObserver.disconnect();
+    useIntroClock.setState({ ms: 0 });
     useCraftingStore.getState().cancel();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.worldUnsubscribe?.();
@@ -4743,17 +4487,23 @@ export class GameManager {
     this.fogGraphics = null;
     this.dayNightRect = null;
     this.lightGraphics = null;
+    this.flames.clear();
     this.fireGraphics = null;
     this.constructionGraphics = null;
     this.constructionArtKey = "";
     this.warmthGraphics = null;
     this.jungleTreeObjects = [];
+    this.turtles = [];
+    this.boars = [];
+    this.crabs = [];
     this.lizards.forEach(a => a.g.destroy()); this.lizards = [];
     this.parrots.forEach(a => a.g.destroy()); this.parrots = [];
     this.seagulls.forEach(a => a.g.destroy()); this.seagulls = [];
     this.butterflies.forEach(a => a.g.destroy()); this.butterflies = [];
     this.rats.forEach(a => a.g.destroy()); this.rats = [];
-    this.footstepAudio.destroy();
+    this.sounds.destroy();
+    this.rainAudioNode?.stop();
+    this.gullCalls.forEach(call => call.unload());
   }
 
   // ── Boars ─────────────────────────────────────────────────────────
@@ -4802,6 +4552,7 @@ export class GameManager {
   private drawBoar(boar: typeof this.boars[0]) {
     const g = boar.g;
     g.clear();
+    if (drawWildBoar(boar)) return;
     if (boar.state === 'dead') return;
 
     const x = 0, y = 0;
@@ -4973,6 +4724,7 @@ export class GameManager {
           boar.state = 'dead';
           boar.deadAt = now;
           boar.g.clear();
+          if (drawWildBoar(boar)) continue;
           const g = boar.g;
           g.fillStyle(0x000000, 0.25);
           g.fillEllipse(boar.px, boar.py + 10, 36, 8);
@@ -5098,7 +4850,8 @@ export class GameManager {
       }
 
       boar.g.setDepth(Math.floor(boar.py / TS) * 1000 + 2);
-      if (this.isInViewport(boar.px, boar.py)) this.drawBoar(boar);
+      showActor(boar.g, this.isInViewport(boar.px, boar.py));
+      if (boar.g.visible) this.drawBoar(boar);
     }
   }
 
@@ -5223,26 +4976,14 @@ export class GameManager {
   }
 
   private drawParrot(p: typeof this.parrots[0]) {
-    const g = p.g; g.clear();
-    const f = p.facingLeft ? -1 : 1;
-    const flying = p.state === 'fly';
-    const wingY = flying ? Math.sin(Date.now() / 80) * 6 : 0;
-    // shadow (only when flying low)
-    // body
-    g.fillStyle(0x1a8a1a); g.fillEllipse(0, 0, 12, 8);
-    // wing
-    g.fillStyle(flying ? 0x22bb22 : 0x157815);
-    g.fillEllipse(-f * 4, wingY - 2, 14, 5);
-    // tail
-    g.fillStyle(0xff4400); g.fillEllipse(-f * 8, 3, 8, 4);
-    // head
-    g.fillStyle(0xff2200); g.fillCircle(f * 6, -3, 5);
-    // beak
-    g.fillStyle(0xffcc00); g.fillTriangle(f*10, -3, f*13, -1, f*10, -1);
-    // eye
-    g.fillStyle(0xffffff); g.fillCircle(f * 7, -4, 1.5);
-    g.fillStyle(0x000000); g.fillCircle(f * 7, -4, 0.8);
-    g.setPosition(p.px, p.py);
+    const rest=p.state==='perch';
+    const pulse=p.arcT*7;
+    const flap=p.arcT<.38 || p.arcT>.78;
+    const frame=rest ? 48+Math.floor(this.scene!.time.now/320)%8
+      : 24+(flap?Math.floor(pulse*24)%24:0);
+    const heading=rest?0:Math.atan2(p.arcEndY-p.arcStartY-Math.cos(p.arcT*Math.PI)*160,Math.abs(p.arcEndX-p.arcStartX));
+    p.g.setDepth(320_200);
+    bird(p.g,p.px,p.py,frame,(p.facingLeft?-1:1)*(heading-.25),48+Math.sin(p.arcT*Math.PI)*100,rest,p.facingLeft);
   }
 
   private updateParrots(delta: number) {
@@ -5251,20 +4992,19 @@ export class GameManager {
     const ppx = player.x * TS + TS / 2, ppy = player.y * TS + TS / 2;
     const FLEE_R = 4 * TS;
     const resources = useWorldStore.getState().world?.resources ?? [];
-    const treeTiles = resources.filter((r: any) => r.type === 'large_tree' || r.type === 'banyan_tree');
-
     for (const p of this.parrots) {
       const dist = Math.hypot(ppx - p.px, ppy - p.py);
       if (dist < FLEE_R && p.state === 'perch') {
         p.state = 'fly'; p.arcT = 0;
         p.arcStartX = p.px; p.arcStartY = p.py;
         // Pick a distant tree to land on
-        const far = treeTiles.filter((t: any) => Math.hypot(t.x * TS - ppx, t.y * TS - ppy) > 8 * TS);
+        const far = resources.filter(t => (t.type==='large_tree' || t.type==='banyan_tree' || t.type==='wood' || t.type==='palm_tree') && t.quantity>0 &&
+          Math.hypot(t.x*TS-ppx,t.y*TS-ppy)>6*TS && Math.hypot(t.x*TS-p.px,t.y*TS-p.py)<15*TS);
         const dest = far.length ? far[Math.floor(Math.random() * far.length)] : { x: p.px / TS + 15, y: p.py / TS + 5 };
         p.arcEndX = (dest as any).x * TS + TS / 2 + (Math.random() - 0.5) * TS;
         p.arcEndY = (dest as any).y * TS - TS * 1.5;
         p.facingLeft = p.arcEndX < p.px;
-        p.stateTimer = 2500;
+        p.stateTimer = Math.max(1750, Math.hypot(p.arcEndX-p.px,p.arcEndY-p.py)*6);
       }
       if (p.state === 'fly') {
         p.arcT += delta / p.stateTimer;
@@ -5285,9 +5025,8 @@ export class GameManager {
         }
       }
       const inView = this.isInViewport(p.px, p.py, 5 * TS);
-      p.g.setVisible(inView);
+      showActor(p.g,inView);
       if (inView) {
-        p.g.setDepth(Math.floor(p.py / TS) * 1000 + 500);
         this.drawParrot(p);
       }
     }
@@ -5320,24 +5059,14 @@ export class GameManager {
   }
 
   private drawSeagull(sg: typeof this.seagulls[0]) {
-    const g = sg.g; g.clear();
-    const wingFlap = Math.sin(Date.now() / 200 + sg.orbitAngle) * 5;
-    // body
-    g.fillStyle(0xffffff, 0.95); g.fillEllipse(0, 0, 14, 6);
-    // wings
-    g.fillStyle(0xe8e8e8);
-    g.fillEllipse(-11, wingFlap, 12, 4);
-    g.fillEllipse(11, wingFlap, 12, 4);
-    // head
-    g.fillStyle(0xffffff); g.fillCircle(8, -2, 4);
-    g.fillStyle(0xffcc00); g.fillTriangle(11, -2, 14, -1, 11, 0);
-    // wing tips dark
-    g.fillStyle(0x222222);
-    g.fillEllipse(-16, wingFlap, 4, 3);
-    g.fillEllipse(16, wingFlap, 4, 3);
-    const px = sg.orbitCx + Math.cos(sg.orbitAngle) * sg.orbitRadius;
-    const py = sg.orbitCy + Math.sin(sg.orbitAngle) * sg.orbitRadius * 0.4 - 3 * TS;
-    g.setPosition(px, py);
+    const a=sg.orbitAngle;
+    const px=sg.orbitCx+Math.cos(a)*sg.orbitRadius;
+    const py=sg.orbitCy+Math.sin(a)*sg.orbitRadius*.4-3*TS;
+    const heading=Math.atan2(.4*Math.cos(a)*sg.orbitSpeed,-Math.sin(a)*sg.orbitSpeed);
+    const cycle=(this.scene!.time.now/490+sg.orbitCx*.01)%9;
+    const frame=cycle<3 ? Math.floor(cycle*24)%24 : 0;
+    sg.g.setDepth(320_300);
+    bird(sg.g,px,py,frame,heading-.29,3*TS);
   }
 
   private updateSeagulls(delta: number) {
@@ -5355,7 +5084,7 @@ export class GameManager {
       const d = Math.hypot(ppx - sx, ppy - sy);
       if (d < nearestDist) nearestDist = d;
       const inView = this.isInViewport(sx, sy, 8 * TS);
-      sg.g.setVisible(inView);
+      showActor(sg.g,inView);
       if (inView) this.drawSeagull(sg);
     }
 
@@ -5368,10 +5097,11 @@ export class GameManager {
 
   private playSeagullCry(volume: number) {
     try {
-      const file = Math.random() < 0.5 ? 'Möwe 1.mp3' : 'Möwe 2.mp3';
-      const audio = new Audio(`/music/${encodeURIComponent(file)}`);
-      audio.volume = Math.min(1, volume * 0.9);
-      audio.play().catch(() => {});
+      const i = Math.random() < 0.5 ? 0 : 1;
+      const call = this.gullCalls[i] ??= new Howl({ src: [`./music/Möwe ${i + 1}.mp3`] });
+      call.volume(volume * musicManager.volume * 0.72);
+      call.rate(0.94 + Math.random() * 0.12);
+      call.play();
     } catch {}
   }
 
@@ -5417,7 +5147,7 @@ export class GameManager {
     g.fillEllipse(wingOpen * 5, 3, wingOpen * 6, 5);
     // body
     g.fillStyle(0x222222); g.fillEllipse(0, 0, 2.5, 9);
-    g.setPosition(bf.px, bf.py);
+    g.setPosition(bf.px, bf.py).setScale(0.35);
   }
 
   private updateButterflies(delta: number) {

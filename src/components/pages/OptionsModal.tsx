@@ -58,7 +58,7 @@ export default function OptionsModal({ onClose }: Props) {
           {/* Music section */}
           <div>
             <h3 className="text-slate-300 font-semibold text-sm uppercase tracking-widest mb-4">
-              🎵 Musik
+              🎵 Musik & Geräusche
             </h3>
 
             {/* Volume slider */}

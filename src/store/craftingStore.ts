@@ -32,7 +32,7 @@ export const useCraftingStore = create<CraftingState>((set, get) => ({
   failures: {},
   startBuild: (id, x, y) => {
     const reason = planConstruction(id, x, y);
-    set({ message: reason ?? 'Bauplan gesetzt. Material anliefern und direkt daneben Bauen waehlen.' });
+    set({ message: reason ?? '' });
     return !reason;
   },
   resumeBuild: siteId => {
@@ -98,7 +98,7 @@ export const useCraftingStore = create<CraftingState>((set, get) => ({
     }));
     // One component is lost on a failed attempt; bindings and handles can be reused.
     const consumed = failed && !game.freeCraft ? [{ ...recipe.inputs[0], quantity: 1 }] : inputs;
-    if (!store.exchangeItems(consumed, outputs)) {
+    if (!store.exchangeItems(consumed, outputs, 'crafted')) {
       set({ job: { ...job, elapsed: job.duration, outcome: quality }, message: 'Inventar voll – Platz für das Ergebnis schaffen oder abbrechen. Materialien bleiben erhalten.' });
       return;
     }
@@ -121,7 +121,7 @@ export const useCraftingStore = create<CraftingState>((set, get) => ({
       if (recipe.id === 'coconut_open') {
         const stats = usePlayerStore.getState().player.stats;
         store.updateStats({ thirst: Math.max(0, stats.thirst - 20), stamina: Math.min(100, stats.stamina + 8) });
-        store.learnMaterial('coconut_water');
+        store.learnMaterial('coconut_water', 'crafted');
       }
     }
     const message = failed ? `${recipe.name}: misslungen. Eine Komponente verloren; du hast dazugelernt. Der nächste Versuch wird sicherer.`

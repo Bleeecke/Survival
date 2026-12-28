@@ -18,7 +18,7 @@ export default function GameHUD() {
 }
 
 // ── Active disease indicator ──────────────────────────────────────
-function DiseasePanel({ stats }: { stats: PlayerStats }) {
+export function DiseasePanel({ stats }: { stats: PlayerStats }) {
   const now = Date.now();
   const diseases: { icon: string; label: string; color: string; cure: string }[] = [];
 

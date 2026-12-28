@@ -9,10 +9,11 @@ import { outcomeChances } from '../../data/craftingBalance';
 import { TOOL_MAX_DURABILITY } from '../../data/toolDurability';
 import resources from '../../data/json/resources.json';
 import { getBuildDefinition } from '../../data/buildDefinitions';
+import { useJournalStore } from '../../store/journalStore';
 
 const names = Object.fromEntries(resources.map(r => [r.id, r.name]));
 
-export default function CraftingPanel({ mode = 'all' }: { mode?: 'all' | 'hand' | 'fire' }) {
+export default function CraftingPanel({ mode }: { mode: 'fire' | 'workplace' }) {
   const inventory = usePlayerStore(s => s.player.inventory);
   const skills = usePlayerStore(s => s.player.skills);
   usePlayerStore(s => s.knowledge);
@@ -22,14 +23,14 @@ export default function CraftingPanel({ mode = 'all' }: { mode?: 'all' | 'hand' 
   usePlayerStore(s => s.player.y);
   useWorldStore(s => s.world?.structures);
   useGameStore(s => s.freeCraft);
+  useJournalStore(s => s.discoveryProgress);
   const job = useCraftingStore(s => s.job);
   const message = useCraftingStore(s => s.message);
   const failures = useCraftingStore(s => s.failures);
   const start = useCraftingStore(s => s.start);
   const cancel = useCraftingStore(s => s.cancel);
   const recipes = RECIPES.filter(r => craftingSystem.isDiscovered(r, inventory)
-    && (mode === 'fire' ? r.requiresTool === 'campfire_near'
-      : mode === 'hand' ? !r.requiresTool?.endsWith('_near') : true));
+    && (mode === 'fire' ? r.requiresTool === 'campfire_near' : r.requiresTool !== 'campfire_near'));
   return <div className="space-y-3">
     {job && <div className="rounded-lg bg-amber-950/60 p-3 text-xs text-amber-200">
       <div className="flex justify-between gap-3">
@@ -40,8 +41,8 @@ export default function CraftingPanel({ mode = 'all' }: { mode?: 'all' | 'hand' 
       <p>{job.building ? 'Baustelle bleibt beim Unterbrechen erhalten. Material wird an der Baustelle gebunden.' : 'Materialverbrauch erst beim Abschluss. Pause und Schlaf unterbrechen die Arbeit.'}</p>
     </div>}
     {message && <p role="status" className="text-xs text-amber-200">{message}</p>}
-    <details open={mode !== 'hand'} className="space-y-3">
-    <summary className="cursor-pointer text-sm text-amber-200">{mode === 'hand' ? 'Mit der Hand herstellen' : 'Bekannte Rezepte'} ({recipes.length})</summary>
+    <details open className="space-y-3">
+    <summary className="cursor-pointer text-sm text-amber-200">Bekannte Rezepte ({recipes.length})</summary>
     {recipes.length === 0 && <p className="text-sm text-slate-400">Entdecke Materialien und Verfahren, um neue Rezepte zu lernen.</p>}
     {recipes.map(recipe => {
       const reason = craftingSystem.getCraftBlockReason(recipe);

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { DiscoveryEntry } from './journalStore';
 
 export interface SkillNotification {
   id: string;
@@ -7,32 +8,23 @@ export interface SkillNotification {
   expiresAt: number;
 }
 
-export interface MaterialNotification {
-  id: string;
-  resourceId: string;
-  text: string;
-  expiresAt: number;
-  fading: boolean;
-}
+export type DiscoveryNotice = { kind: 'material'; entry: DiscoveryEntry } | { kind: 'idea'; id: string };
 
 interface NotificationStore {
   notifications: SkillNotification[];
-  materialNotifications: MaterialNotification[];
+  discoveryNotices: DiscoveryNotice[];
 
   addNotification: (message: string, type: SkillNotification['type']) => void;
   removeNotification: (id: string) => void;
   purgeExpired: () => void;
 
-  addMaterialNotification: (resourceId: string, text: string) => void;
-  removeMaterialNotification: (id: string) => void;
-  fadeMaterialNotification: (id: string) => void;
+  queueDiscovery: (notice: DiscoveryNotice) => void;
+  dismissDiscovery: (notice: DiscoveryNotice) => void;
 }
-
-const MATERIAL_TTL = 10_000;
 
 export const useNotificationStore = create<NotificationStore>((set, get) => ({
   notifications: [],
-  materialNotifications: [],
+  discoveryNotices: [],
 
   addNotification: (message, type) => {
     const id = `notif-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -52,26 +44,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
     set((s) => ({ notifications: s.notifications.filter((n) => n.expiresAt > now) }));
   },
 
-  addMaterialNotification: (resourceId, text) => {
-    const id = `mat-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const expiresAt = Date.now() + MATERIAL_TTL;
-    set((s) => ({
-      materialNotifications: [...s.materialNotifications.slice(-4), { id, resourceId, text, expiresAt, fading: false }],
-    }));
-    // Start fade 800ms before removal
-    setTimeout(() => get().fadeMaterialNotification(id), MATERIAL_TTL - 800);
-    setTimeout(() => get().removeMaterialNotification(id), MATERIAL_TTL);
-  },
-
-  fadeMaterialNotification: (id) => {
-    set((s) => ({
-      materialNotifications: s.materialNotifications.map((n) =>
-        n.id === id ? { ...n, fading: true } : n
-      ),
-    }));
-  },
-
-  removeMaterialNotification: (id) => {
-    set((s) => ({ materialNotifications: s.materialNotifications.filter((n) => n.id !== id) }));
-  },
+  queueDiscovery: notice => set(s => ({ discoveryNotices: [...s.discoveryNotices, notice] })),
+  dismissDiscovery: notice => set(s => s.discoveryNotices[0] === notice
+    ? { discoveryNotices: s.discoveryNotices.slice(1) } : s),
 }));
