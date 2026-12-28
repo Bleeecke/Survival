@@ -15,7 +15,7 @@ export function advancePlayerMotion(motion: PlayerMotion, distance: number, spri
   const moving = distance > 0.01;
   const run = motion.run + ((moving && sprinting ? 1 : 0) - motion.run) * blend;
   return {
-    phase: (motion.phase + distance / (32 + run * 13)) % 1,
+    phase: (motion.phase + distance / (40 + run * 12)) % 1,
     walk: motion.walk + ((moving ? 1 : 0) - motion.walk) * blend,
     run,
     work: motion.work + ((working ? 1 : 0) - motion.work) * blend,

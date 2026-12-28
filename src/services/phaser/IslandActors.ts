@@ -4,14 +4,16 @@ import type { PlayerMotion } from './PlayerArt';
 
 const KEY = 'island-actors';
 type Graphics = Phaser.GameObjects.Graphics;
+const WALK = 'island-walk';
 const sprites = new WeakMap<Graphics, Phaser.GameObjects.Image>();
 
 export function preloadActors(scene: Phaser.Scene) {
+  scene.load.spritesheet(WALK, '/island/actors/walk.webp', { frameWidth: 160, frameHeight: 160 });
   scene.load.spritesheet(KEY, '/island/actors/islanders.webp', { frameWidth: 160, frameHeight: 160 });
 }
 
 // Keep the graphics object for contact shadows, status indicators and fallback art.
-function actor(g: Graphics, frame: number, x: number, y: number, size: number, flip: boolean) {
+function actor(g: Graphics, frame: number, x: number, y: number, size: number, flip: boolean, texture = KEY) {
   let sprite = sprites.get(g);
   if (!sprite) {
     if (!g.scene?.textures.exists(KEY)) return;
@@ -22,7 +24,8 @@ function actor(g: Graphics, frame: number, x: number, y: number, size: number, f
       sprites.delete(g);
     });
   }
-  if (Number(sprite.frame.name) !== frame) sprite.setFrame(frame);
+  if (sprite.texture.key !== texture) sprite.setTexture(texture,frame);
+  else if (Number(sprite.frame.name) !== frame) sprite.setFrame(frame);
   if (sprite.depth !== g.depth) sprite.setDepth(g.depth);
   return sprite.setPosition(x, y).setVisible(g.visible).setFlipX(flip).setDisplaySize(size, size);
 }
@@ -42,13 +45,15 @@ export function drawCastaway(g: Graphics, x: number, y: number, pose: {
 }) {
   const { direction, motion, time, gather, carry, rise } = pose;
   const row = direction === 'up' ? 3 : direction === 'down' ? 0 : 6;
-  const stride = motion.walk > 0.3 ? [0, 1, 0, 2][Math.floor(motion.phase * 4)] : 0;
-  const frame = gather > 0.05 && gather < 0.95 ? 9
-    : motion.work > 0.5 ? (time % 720 < 360 ? 10 : 11)
-    : row + stride;
-  const lift = Math.sin(motion.phase * Math.PI * 2) ** 2 * motion.walk * (1 + motion.run);
+  const gathering = gather > 0.05 && gather < 0.95;
+  const walking = !gathering && motion.walk > .22 && motion.work < .5 && rise === 1 && g.scene.textures.exists(WALK);
+  const base = direction === 'up' ? 12 : direction === 'down' ? 6 : 0;
+  const frame = walking ? base + Math.floor(motion.phase*6)
+    : gathering ? 9 : motion.work > .5 ? (time%720 < 360 ? 10 : 11) : row;
+  const lift = Math.sin(motion.phase * Math.PI * 2) ** 2 * motion.walk * (.65 + motion.run);
   const feet = y + 14;
-  const sprite = actor(g, frame, x, feet - 24 * rise - lift, 54, direction === 'left');
+  const sprite = actor(g, frame, x, feet - (walking ? 23 : 24)*rise - lift,
+    walking && !base ? 53 : 54, direction === 'left', walking ? WALK : KEY);
   if (!sprite) return false;
   sprite.setRotation((1 - rise) ** 1.65 * Math.PI / 2);
   contactShadow(g, x, feet, 21 + (1 - rise) * 29);

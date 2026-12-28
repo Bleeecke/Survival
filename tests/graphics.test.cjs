@@ -558,3 +558,51 @@ test('island sound selects footsteps, limits tool cadence and fades with distanc
   audio.work(2000,false,'flint_knife');
   assert.deepEqual(hits,['hammer','hammer','stone']);
 });
+
+const { GroundCollision } = require('../src/services/phaser/GroundCollision.ts');
+
+function testGround(resources = [], structures = []) {
+  const tileMap = Array.from({length:9}, () => Array.from({length:9}, () => ({walkable:true, elevation:1})));
+  const world = { width:9, tileMap, resources, structures };
+  const collision = new GroundCollision();
+  collision.rebuild(world);
+  return { collision, world };
+}
+
+test('trunks stop fast crossings, allow sliding and let an overlapping save escape', () => {
+  const { collision } = testGround([{type:'palm_tree', x:4, y:4, quantity:1}]);
+  const stop = collision.move({x:144,y:220},0,-160);
+  assert.ok(stop.y >= 158 && stop.y <= 160);
+  const slide = collision.move(stop,35,-20);
+  assert.ok(slide.x > 170 && slide.y < stop.y);
+  assert.equal(collision.move({x:144,y:147},0,50).y,197);
+});
+
+test('shelter walls span multiple tiles and vanish when dismantled', () => {
+  const { collision, world } = testGround([], [{type:'palm_shelter',x:4,y:4}]);
+  for (const x of [144,176]) assert.equal(collision.move({x,y:200},0,-100).y,160);
+  world.structures = [{type:'sleeping_spot',x:4,y:4}];
+  collision.rebuild(world);
+  assert.equal(collision.move({x:144,y:200},0,-100).y,100);
+});
+
+test('pass through pickups and gaps between trunks but stop at rocks', () => {
+  const { collision } = testGround([
+    {type:'wood',x:3,y:4,quantity:1}, {type:'wood',x:4,y:4,quantity:1},
+    {type:'pebbles',x:4,y:5,quantity:1}, {type:'stone',x:4,y:2,quantity:4,maxQuantity:4}
+  ]);
+  assert.equal(collision.move({x:128,y:212},0,-100).y,112);
+  assert.ok(collision.move({x:144,y:112},0,-90).y >= 95);
+});
+
+test('respect shore, map bounds and uphill ramps even on a long frame', () => {
+  const { collision, world } = testGround();
+  const up = () => collision.move({x:144,y:200},0,-100).y;
+  world.tileMap[4][4].elevation = 2;
+  assert.ok(up() >= 165);
+  world.tileMap[4][4].isRamp = true;
+  assert.equal(up(),100);
+  world.tileMap[4][4].walkable = false;
+  assert.ok(up() >= 165);
+  assert.ok(collision.move({x:100,y:100},-200,0).x >= 5);
+});

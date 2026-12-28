@@ -1,3 +1,5 @@
+import { GroundCollision } from './GroundCollision';
+import type { WorldState } from '../../types/world';
 import { Howler, Howl } from 'howler';
 import { musicManager } from '../MusicManager';
 import { Surf } from './Surf';
@@ -39,6 +41,7 @@ import { DISEASE_DRAIN, COLD_EXPOSURE_THRESHOLD, FEVER_FROM_COLD_CHANCE,
 import { getAmbientTemp } from '../../utils/weather';
 
 const TS = WORLD_CONFIG.tileSize; // 32px
+const persistentArt = new Set(['berry_bush', 'exotic_fruit', 'palm_tree', 'stone', 'iron_ore', 'obsidian', 'granite']);
 const SIGHT_DAY = 12;
 const SIGHT_NIGHT = 2;
 const CAMPFIRE_SIGHT = 5; // extra tiles lit around a campfire at night
@@ -197,8 +200,9 @@ export class GameManager {
   private lastTileViewTy = -1;
   private trails: TrailSegment[] = [];
   private cachedWorld: any = null;
-  // Pre-built list of solid blockers {x,y in px, radius} — rebuilt once on world load
-  private solidBlockers: Array<{ cx: number; cy: number; r: number }> = [];
+  private collision = new GroundCollision();
+  private viewKey = '';
+  private visibleResources: WorldState['resources'] = [];
   // Fast lookup for grass_tuft tile positions — drawn inline in tile layer, no Phaser objects
   private grassTuftSet = new Set<number>(); // encoded as x + y * mapWidth
   // Fern dew tracking — keys "x,y", reset each new game day
@@ -227,7 +231,6 @@ export class GameManager {
   private gullCalls: Howl[] = [];
   private sounds = new IslandAudio();
   private footstepAccum = 0;          // accumulated distance since last step
-  private readonly STEP_DISTANCE = 22; // px between footstep sounds
 
   // Fishing state
   private fishingStartTime: number | null = null;
@@ -324,11 +327,11 @@ export class GameManager {
     this.surfGraphics = this.scene.add.graphics().setDepth(0.5);
 
     // Build collision cache + grass tuft lookup before creating objects
-    this.rebuildSolidBlockers(world.resources);
+    this.rebuildSolidBlockers(world);
 
     // Create individual y-sorted objects for resources and structures
     for (const res of world.resources) {
-      if (res.quantity > 0) this.createResourceObject(res);
+      if (res.quantity > 0 || persistentArt.has(res.type)) this.createResourceObject(res);
     }
     for (const s of world.structures) {
       this.createStructureObject(s);
@@ -454,9 +457,12 @@ export class GameManager {
       if (state.world) {
         if (state.world.resources !== prev.world?.resources) {
           this.syncResources(state.world);
-          this.rebuildSolidBlockers(state.world.resources);
+          this.viewKey = "";
         }
         if (state.world.structures !== prev.world?.structures) this.syncStructures(state.world);
+        if (state.world.resources !== prev.world?.resources || state.world.structures !== prev.world?.structures) {
+          this.rebuildSolidBlockers(state.world);
+        }
         if (state.world.droppedItems !== prev.world?.droppedItems) this.syncDroppedItems(state.world);
       }
     });
@@ -474,26 +480,11 @@ export class GameManager {
     this.updateWorldVisibility();
   }
 
-  private static readonly BLOCKER_RADII: Record<string, number> = {
-    palm_tree: 5, large_tree: 6, banyan_tree: 7, resin_tree: 5, wood: 5,
-    stone: 13, granite: 13, iron_ore: 12, obsidian: 12,
-  };
-
-  private rebuildSolidBlockers(resources: any[]) {
-    const radii = GameManager.BLOCKER_RADII;
-    this.solidBlockers = [];
+  private rebuildSolidBlockers(world: WorldState) {
+    this.collision.rebuild(world);
     this.grassTuftSet.clear();
-    for (const r of resources) {
-      if (r.type === 'grass_tuft') {
-        this.grassTuftSet.add(r.x + r.y * WORLD_CONFIG.width);
-      } else if (radii[r.type] !== undefined) {
-        const isTree = r.type === 'palm_tree' || r.type === 'large_tree' || r.type === 'banyan_tree' || r.type === 'resin_tree' || r.type === 'wood';
-        this.solidBlockers.push({
-          cx: r.x * TS + TS / 2,
-          cy: r.y * TS + TS / 2 + (isTree ? 4 : 0),
-          r: radii[r.type],
-        });
-      }
+    for (const r of world.resources) {
+      if (r.type === 'grass_tuft') this.grassTuftSet.add(r.x + r.y * world.width);
     }
   }
 
@@ -563,24 +554,6 @@ export class GameManager {
     drawCliffs(g, world.tileMap, tx0, ty0, tx1, ty1, TS);
   }
 
-  // Movement gate: can the player step from `from` tile onto `to` tile?
-  // Rules (Zelda/Pokemon style):
-  //   same elevation  → always allowed
-  //   going DOWN 1 tier → allowed (ledge jump)
-  //   going UP 1 tier  → only via a ramp tile
-  //   diff > 1 in either direction → always blocked
-  private canMoveTo(from: { elevation?: number; isRamp?: boolean } | null | undefined,
-                    to:   { walkable?: boolean; elevation?: number; isRamp?: boolean } | null | undefined): boolean {
-    if (!to?.walkable) return false;
-    const fromE = from?.elevation ?? 1;
-    const toE   = to.elevation   ?? 1;
-    const diff  = toE - fromE;
-    if (diff === 0)  return true;
-    if (diff === -1) return true; // ledge down — always allowed
-    if (diff === 1 && (to.isRamp || from?.isRamp)) return true; // staircase up
-    return false;
-  }
-
   private drawTile(g: Phaser.GameObjects.Graphics, type: string, tx: number, ty: number) {
     drawTerrain(g, type, tx, ty, TS);
   }
@@ -595,7 +568,7 @@ export class GameManager {
     if (res.type === 'grass_tuft') return;
     const seed = artHash(res.x, res.y);
     const art = floraTexture(this.scene, res.type, seed, res.type === 'fern' ? 0 : res.quantity, res.maxQuantity);
-    const depthTy = (res.type === 'large_tree' || res.type === 'banyan_tree') ? res.y + 1 : res.y;
+    const depthTy = res.y;
     if (art) {
       const sprite = this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4, art.key)
         .setOrigin(art.originX, art.originY).setScale(art.scale).setDepth(this.objectDepth(res.x, depthTy));
@@ -753,8 +726,7 @@ export class GameManager {
   private syncResources(world: any) {
     for (const res of world.resources) {
       const hasObj = this.resourceObjects.has(res.id);
-      const alwaysShow = res.type === 'berry_bush' || res.type === 'exotic_fruit' || res.type === 'palm_tree'
-        || res.type === 'stone' || res.type === 'iron_ore' || res.type === 'obsidian' || res.type === 'granite';
+      const alwaysShow = persistentArt.has(res.type);
       if ((res.quantity > 0 || alwaysShow) && !hasObj) {
         this.createResourceObject(res);
       } else if (res.quantity <= 0 && hasObj && !alwaysShow) {
@@ -1946,7 +1918,7 @@ export class GameManager {
       : 0;
     this.playerMotion = advancePlayerMotion(this.playerMotion, this.distanceMoved, this.isSprinting, working, delta);
 
-    g.setDepth(Math.floor(this.playerPy / TS) * 1000 + 3);
+    g.setDepth(this.playerPy / TS * 1000 + 3);
     g.clear();
     const pose = {
       direction: waking ? 'down' as const : direction,
@@ -2432,7 +2404,7 @@ export class GameManager {
       E: Phaser.Input.Keyboard.KeyCodes.E,
       F: Phaser.Input.Keyboard.KeyCodes.F,
       SHIFT: Phaser.Input.Keyboard.KeyCodes.SHIFT,
-    }) as any;
+    }, false) as any; // Keep browser text input intact in the recipe search.
 
     this.keys.SPACE.on('down', () => { this.keyPressed.space = true; });
     this.keys.E.on('down', () => { this.keyPressed.e = true; });
@@ -2463,12 +2435,21 @@ export class GameManager {
     };
     // Graphics replay their geometry even offscreen; include overhanging crowns and shadows.
     const margin = 8 * TS;
-    for (const resource of world.resources) {
-      const treeMargin = resource.type === 'large_tree' || resource.type === 'banyan_tree' ? 11 * TS : margin;
+    const v = this.scene.cameras.main.worldView;
+    const key = [Math.floor(v.x/TS),Math.floor(v.y/TS),v.width,v.height].join(',');
+    if (key !== this.viewKey) {
+      this.viewKey = key;
+      this.visibleResources = world.resources.filter(resource => {
+        const object = this.resourceObjects.get(resource.id);
+        if (!object) return false;
+        const extra = resource.type === 'large_tree' || resource.type === 'banyan_tree' ? 4*TS : TS;
+        object.setVisible(this.isInViewport(resource.x*TS,resource.y*TS,margin+extra));
+        return object.visible;
+      });
+    }
+    for (const resource of this.visibleResources) {
       const object = this.resourceObjects.get(resource.id);
-      if (!object) continue;
-      object.setVisible(this.isInViewport(resource.x * TS, resource.y * TS, treeMargin));
-      if (!object.visible || !(object instanceof Phaser.GameObjects.Image)) continue;
+      if (!object || !(object instanceof Phaser.GameObjects.Image)) continue;
       if (object.displayHeight > 70) revealPlayer(object);
       if (resource.type === 'fern') {
         const dew = hour >= 7 && hour < 9 && !this.dewHarvestedFerns.has(`${resource.x},${resource.y}`);
@@ -2536,7 +2517,7 @@ export class GameManager {
     const tick = this.gameLoop.isTickReady();
 
     if (!awakening) {
-      if (!useGameStore.getState().craftingOpen) {
+      if (!state.craftingOpen && !state.techbaumOpen && !useJournalStore.getState().isOpen) {
         this.gatherResource();
         this.interactStructure();
       } else {
@@ -3008,7 +2989,7 @@ export class GameManager {
     // Draw spear extending from player toward cursor
     const g = lunge.g;
     g.clear();
-    g.setDepth(Math.floor(this.playerPy / TS) * 1000 + 3);
+    g.setDepth(this.playerPy / TS * 1000 + 3);
 
     // shaft base offset
     const baseX = playerCx - cos * 4;
@@ -3565,7 +3546,9 @@ export class GameManager {
   private updatePlayerMovement(delta: number) {
     this.distanceMoved = 0;
     this.isSprinting = false;
-    if (useGameStore.getState().craftingOpen) { this.isMoving = false; return; }
+    const ui = useGameStore.getState();
+    if (ui.craftingOpen || ui.techbaumOpen || ui.showSleepMenu || ui.campfireModalId || ui.storageBoxId ||
+        ui.palmShelterModalId || useJournalStore.getState().isOpen) { this.isMoving = false; return; }
     if (!this.keys) return;
     const { player, movePlayer, setDirection, updateStats } = usePlayerStore.getState();
     const worldState = useWorldStore.getState();
@@ -3627,62 +3610,26 @@ export class GameManager {
     vx *= SPEED * delta / 1000;
     vy *= SPEED * delta / 1000;
 
-    // Try X movement — check tile at leading edge
-    const newPx = this.playerPx + vx;
-    const edgeTileX = Math.floor((newPx + (vx > 0 ? TS - 1 : 0)) / TS);
-    const curTileY = Math.floor((this.playerPy + TS / 2) / TS);
-    const curTileXforY = Math.floor((this.playerPx + TS / 2) / TS);
-    const playerTile = worldState.getTile(curTileXforY, curTileY);
-    const targetXTile = worldState.getTile(edgeTileX, curTileY);
-    if (this.canMoveTo(playerTile, targetXTile)) {
-      this.playerPx = Math.max(0, Math.min((WORLD_CONFIG.width - 1) * TS, newPx));
-    }
-
-    // Try Y movement
-    const curTileX = Math.floor((this.playerPx + TS / 2) / TS);
-    const newPy = this.playerPy + vy;
-    const edgeTileY = Math.floor((newPy + (vy > 0 ? TS - 1 : 0)) / TS);
-    const targetYTile = worldState.getTile(curTileX, edgeTileY);
-    if (this.canMoveTo(playerTile, targetYTile)) {
-      this.playerPy = Math.max(0, Math.min((WORLD_CONFIG.height - 1) * TS, newPy));
-    }
-
-    // Sub-tile collision — trees (trunk) + rocks — uses pre-built cache, O(local) not O(all)
-    const PLAYER_R = 6;
-    const playerCx = this.playerPx + TS / 2;
-    const playerCy = this.playerPy + TS / 2;
-    const CHECK_PX = (PLAYER_R + 13 + 4) * 2; // max interaction range in px
-    for (const b of this.solidBlockers) {
-      const dx = playerCx - b.cx;
-      if (Math.abs(dx) > CHECK_PX) continue;
-      const dy = playerCy - b.cy;
-      if (Math.abs(dy) > CHECK_PX) continue;
-      const dist = Math.sqrt(dx * dx + dy * dy);
-      const minDist = PLAYER_R + b.r;
-      if (dist < minDist && dist > 0) {
-        const push = (minDist - dist) / dist;
-        this.playerPx += dx * push;
-        this.playerPy += dy * push;
-      }
-    }
-
-    // Update tile position in store when crossing tile boundary
-    const newTileX = Math.floor(this.playerPx / TS);
-    const newTileY = Math.floor(this.playerPy / TS);
+    const next = this.collision.move({ x:previousPx + TS/2, y:previousPy + TS/2 }, vx, vy);
+    this.playerPx = next.x - TS/2;
+    this.playerPy = next.y - TS/2;
+    const newTileX = Math.floor(next.x / TS);
+    const newTileY = Math.floor(next.y / TS);
     if (newTileX !== player.x || newTileY !== player.y) {
       movePlayer(newTileX, newTileY);
       const weightStaminaCost = loadRatio > 0.7 ? (isSprinting ? 1.8 : 0.9) : (isSprinting ? 1.0 : 0.5);
       updateStats({ stamina: Math.max(0, player.stats.stamina - weightStaminaCost) });
     }
 
-    // Footstep sounds — trigger every STEP_DISTANCE px
+    // A footfall per half-cycle at both walking and sprinting speeds.
     const distMoved = Math.hypot(this.playerPx - previousPx, this.playerPy - previousPy);
     this.distanceMoved = distMoved;
     this.isMoving = distMoved > 0.01;
     this.isSprinting = this.isMoving && isSprinting;
+    const stride = 20 + 6*this.playerMotion.run;
     this.footstepAccum += distMoved;
-    if (this.footstepAccum >= this.STEP_DISTANCE) {
-      this.footstepAccum %= this.STEP_DISTANCE;
+    if (this.footstepAccum >= stride) {
+      this.footstepAccum %= stride;
       const tile = worldState.getTile(Math.round(this.playerPx / TS), Math.round(this.playerPy / TS));
       this.sounds.play(stepFor(tile?.type ?? 'grass', !!tile?.isRamp), this.isSprinting);
     }
@@ -4425,7 +4372,7 @@ export class GameManager {
 
     // Use scene input to detect held space
     const spaceDown = this.scene?.input?.keyboard?.checkDown(
-      this.scene.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE), 0
+      this.keys.SPACE, 0
     );
 
     if (spaceDown) {
@@ -4474,7 +4421,7 @@ export class GameManager {
     const tx = Math.floor(wx / TS);
     const ty = Math.floor(wy / TS);
 
-    const res = world.resources.find(r => r.x === tx && r.y === ty && r.quantity > 0 && r.type !== 'grass_tuft') ?? null;
+    const res = this.visibleResources.find(r => r.x === tx && r.y === ty && r.quantity > 0 && r.type !== 'grass_tuft') ?? null;
     useGameStore.getState().setHoveredResource(res);
   }
 
