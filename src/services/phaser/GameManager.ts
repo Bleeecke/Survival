@@ -217,6 +217,7 @@ export class GameManager {
   private playerPx = 0;
   private playerPy = 0;
   private playerMotion = STILL_PLAYER;
+  private heading = 0;
   private distanceMoved = 0;
   private isSprinting = false;
   private gatherPoseUntil = 0;
@@ -277,7 +278,7 @@ export class GameManager {
       scene: {
         preload(this: Phaser.Scene) {
           this.load.image('island-camp', '/island/camp.webp');
-          this.load.spritesheet('island-dock', '/island/dock.webp', { frameWidth:160, frameHeight:160 });
+          this.load.spritesheet('island-fire', '/island/flame.png', { frameWidth:128, frameHeight:192 });
           preloadTerrain(this);
           preloadFlora(this);
           preloadActors(this);
@@ -425,6 +426,8 @@ export class GameManager {
     });
 
     // Init pixel position
+    this.heading = player.direction === 'up' ? Math.PI : player.direction === 'down' ? 0
+      : player.direction === 'left' ? -Math.PI/2 : Math.PI/2;
     this.playerPx = player.x * TS;
     this.playerPy = player.y * TS;
 
@@ -1922,6 +1925,7 @@ export class GameManager {
     g.clear();
     const pose = {
       direction: waking ? 'down' as const : direction,
+      heading: waking ? 0 : this.heading,
       motion: this.playerMotion,
       time: now,
       gather,
@@ -2217,38 +2221,21 @@ export class GameManager {
       const hasFuel = (cf.fuel ?? 0) > 0;
 
       if (hasFuel) {
-        // === BURNING: animated flame tongues + sparks ===
-        const f1 = Math.sin(t / 120 + cf.x) * 0.5 + 0.5;      // fast flicker
-        const f2 = Math.sin(t / 200 + cf.y * 2) * 0.5 + 0.5;   // slow sway
-        const f3 = Math.sin(t / 80  + cf.x * 3) * 0.5 + 0.5;   // very fast
-
         let flame = this.flames.get(cf.id);
         if (!flame) {
-          flame = this.scene.add.image(wx, wy, 'island-dock', 6).setOrigin(.5, .94);
+          flame = this.scene.add.image(wx, wy, 'island-fire', 0).setOrigin(.5, 156/192);
           this.flames.set(cf.id, flame);
         }
-        flame.setFrame(6 + Math.floor(t/125 + cf.x)%3).setPosition(wx, wy)
-          .setDepth(this.objectDepth(cf.x, cf.y)+.2)
-          .setDisplaySize(16+4*f1, 21+5*f2+2*f3).setAngle((f1-.5)*12);
+        const offset = cf.x * 17 + cf.y * 7;
+        flame.setFrame((Math.floor(t / 32) + offset) % 64).setPosition(wx, wy)
+          .setDepth(this.objectDepth(cf.x, cf.y)+.2).setDisplaySize(39,58.5);
 
-        // Sparks — 4 particles at different phases
-        for (let i = 0; i < 4; i++) {
-          const phase = (t / 600 + i * 0.25) % 1;         // 0→1 rising cycle
-          const sparkX = wx + Math.sin(t / 300 + i * 1.8) * 5;
-          const sparkY = wy - 8 - phase * 18;              // rises 18px
-          const sparkAlpha = phase < 0.6 ? 0.9 : (1 - phase) / 0.4 * 0.9; // fade out top
-          fg.fillStyle(0xffaa00, sparkAlpha);
-          fg.fillCircle(sparkX, sparkY, 1.2 - phase * 0.8);
-        }
-
-        // Smoke wisps (grey, rising slow)
-        for (let i = 0; i < 2; i++) {
-          const phase = (t / 1200 + i * 0.5) % 1;
-          const smokeX = wx + Math.sin(t / 800 + i * 2) * 4;
-          const smokeY = wy - 20 - phase * 14;
-          const smokeAlpha = phase < 0.4 ? phase / 0.4 * 0.18 : (1 - phase) / 0.6 * 0.18;
-          fg.fillStyle(0xaaaaaa, smokeAlpha);
-          fg.fillCircle(smokeX, smokeY, 2 + phase * 3);
+        for (let i = 0; i < 7; i++) {
+          const phase = (t / (820 + 117*i) + i*.381 + offset) % 1;
+          const sx = wx + Math.sin(i*15 + phase*5) * 4 + phase*6;
+          const sy = wy - 4 - phase * (18 + i*3);
+          fg.fillStyle(i%2 ? 0xffc246 : 0xff7726, Math.sin(Math.PI*phase)*.86);
+          fg.fillEllipse(sx,sy,.85,1.35);
         }
 
         // Steam when raining on burning fire
@@ -3633,6 +3620,15 @@ export class GameManager {
       const tile = worldState.getTile(Math.round(this.playerPx / TS), Math.round(this.playerPy / TS));
       this.sounds.play(stepFor(tile?.type ?? 'grass', !!tile?.isRamp), this.isSprinting);
     }
+
+    // Follow sliding motion. Turn through intermediate angles on reversals.
+    const target = this.isMoving
+      ? Math.atan2(this.playerPx - previousPx, this.playerPy - previousPy)
+      : Math.atan2(vx, vy);
+    const diff = target - this.heading;
+    const turn = Math.atan2(Math.sin(diff), Math.cos(diff));
+    const angle = this.heading + Math.sign(turn) * Math.min(Math.abs(turn), delta * .026);
+    this.heading = Math.atan2(Math.sin(angle), Math.cos(angle));
 
     // Direction from dominant axis
     const direction = Math.abs(vx) >= Math.abs(vy) ? vx < 0 ? 'left' : 'right' : vy < 0 ? 'up' : 'down';

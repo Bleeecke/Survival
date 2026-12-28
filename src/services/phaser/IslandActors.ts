@@ -8,7 +8,7 @@ const WALK = 'island-walk';
 const sprites = new WeakMap<Graphics, Phaser.GameObjects.Image>();
 
 export function preloadActors(scene: Phaser.Scene) {
-  scene.load.spritesheet(WALK, '/island/actors/walk.webp', { frameWidth: 160, frameHeight: 160 });
+  scene.load.spritesheet(WALK, '/island/actors/castaway.webp', { frameWidth: 112, frameHeight: 168 });
   scene.load.spritesheet(KEY, '/island/actors/islanders.webp', { frameWidth: 160, frameHeight: 160 });
 }
 
@@ -17,7 +17,7 @@ function actor(g: Graphics, frame: number, x: number, y: number, size: number, f
   let sprite = sprites.get(g);
   if (!sprite) {
     if (!g.scene?.textures.exists(KEY)) return;
-    sprite = g.scene.add.image(x, y, KEY, frame);
+    sprite = g.scene.add.image(x, y, texture, frame);
     sprites.set(g, sprite);
     g.once('destroy', () => {
       sprites.get(g)?.destroy();
@@ -40,21 +40,31 @@ function contactShadow(g: Graphics, x: number, y: number, width: number) {
   g.fillStyle(0x201406, 0.21).fillEllipse(x, y, width * 0.85, width * 0.29);
 }
 
+// Five rendered views plus mirrored diagonals and side view.
+export function castawayFrame(heading: number, motion: PlayerMotion, gather: number, time: number) {
+  const view = Math.round(heading * 4 / Math.PI);
+  const cycle = Math.floor(motion.phase * 24);
+  // Match the leading leg at takeoff and when planting both feet.
+  const weight = Math.round(motion.walk * 5);
+  const settle = 64 + (weight - 1) * 12 + Math.floor(cycle / 2);
+  const frame = gather > 0 && gather < 1 ? 49 + Math.round(gather * 14)
+    : motion.work > .5 ? 49 + Math.floor(time % 900 / 60)
+    : weight === 5 ? cycle + (motion.run > .5 ? 24 : 0)
+    : weight > 0 ? settle : 48;
+  return { row: Math.abs(view), flip: view < 0, frame };
+}
+
 export function drawCastaway(g: Graphics, x: number, y: number, pose: {
-  direction: Direction; motion: PlayerMotion; time: number; gather: number; carry: boolean; rise: number;
+  direction: Direction; heading: number; motion: PlayerMotion; time: number; gather: number; carry: boolean; rise: number;
 }) {
   const { direction, motion, time, gather, carry, rise } = pose;
-  const row = direction === 'up' ? 3 : direction === 'down' ? 0 : 6;
-  const gathering = gather > 0.05 && gather < 0.95;
-  const walking = !gathering && motion.walk > .22 && motion.work < .5 && rise === 1 && g.scene.textures.exists(WALK);
-  const base = direction === 'up' ? 12 : direction === 'down' ? 6 : 0;
-  const frame = walking ? base + Math.floor(motion.phase*6)
-    : gathering ? 9 : motion.work > .5 ? (time%720 < 360 ? 10 : 11) : row;
-  const lift = Math.sin(motion.phase * Math.PI * 2) ** 2 * motion.walk * (.65 + motion.run);
+  if (!g.scene.textures.exists(WALK)) return false;
+  const { row, flip, frame } = castawayFrame(pose.heading, motion, gather, time);
   const feet = y + 14;
-  const sprite = actor(g, frame, x, feet - (walking ? 23 : 24)*rise - lift,
-    walking && !base ? 53 : 54, direction === 'left', walking ? WALK : KEY);
+  const lift = .45 * Math.sin(time / 570) * (1 - motion.walk);
+  const sprite = actor(g, row * 112 + frame, x, feet - 23 * rise - lift, 44, flip, WALK);
   if (!sprite) return false;
+  sprite.setDisplaySize(44, 66);
   sprite.setRotation((1 - rise) ** 1.65 * Math.PI / 2);
   contactShadow(g, x, feet, 21 + (1 - rise) * 29);
   if (carry) {

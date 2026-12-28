@@ -606,3 +606,42 @@ test('respect shore, map bounds and uphill ramps even on a long frame', () => {
   assert.ok(up() >= 165);
   assert.ok(collision.move({x:100,y:100},-200,0).x >= 5);
 });
+
+const { castawayFrame } = require('../src/services/phaser/IslandActors.ts');
+const { harvestArt } = require('../src/services/phaser/IslandFlora.ts');
+
+test('castaway uses 24 distinct steps per gait, mirrored diagonals and phase-aware stops', () => {
+  for (const run of [0,1]) {
+    const frames = new Set();
+    for (let i=0;i<24;i++) {
+      const motion = {phase:i/24, walk:1, run, work:0};
+      const right = castawayFrame(Math.PI/4,motion,0,0);
+      const left = castawayFrame(-Math.PI/4,motion,0,0);
+      assert.equal(right.row,1);
+      assert.deepEqual(left,{...right,flip:true});
+      assert.equal(right.frame,i+24*run);
+      frames.add(right.frame);
+    }
+    assert.equal(frames.size,24);
+  }
+  for (let i=0;i<8;i++) {
+    const view = castawayFrame((i-4)*Math.PI/4,STILL_PLAYER,0,0);
+    assert.equal(view.row,Math.abs(i-4));
+    assert.equal(view.frame,48);
+  }
+  const stop = phase => castawayFrame(0,{...STILL_PLAYER,phase,walk:.6},0,0).frame;
+  assert.notEqual(stop(0),stop(.5));
+  assert.ok(stop(.99)>=64 && stop(.99)<112);
+});
+
+test('fruit and berry clusters stay attached as stock falls, and bare palms keep no harvest layers', () => {
+  for (const type of ['exotic_fruit','berry_bush']) {
+    const anchors = harvestArt(type,0,4).anchors;
+    assert.notDeepEqual(anchors,harvestArt(type,1,4).anchors);
+    for(let i=4;i>=0;i--) assert.deepEqual(harvestArt(type,0,i).anchors,anchors.slice(0,i));
+  }
+  assert.equal(harvestArt('palm_tree',1,5).nuts,4);
+  for (let i=3;i>=0;i--) assert.equal(harvestArt('palm_tree',1,i).nuts,i);
+  assert.ok(harvestArt('palm_tree',1,3).fronds>harvestArt('palm_tree',1,1).fronds);
+  assert.equal(harvestArt('palm_tree',1,0).fronds,0);
+});
