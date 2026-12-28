@@ -282,6 +282,7 @@ export class GameManager {
       physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
       scene: {
         preload(this: Phaser.Scene) {
+          this.load.image('island-wreck', './island/wreck.png');
           this.load.image('island-camp', './island/camp.webp');
           this.load.spritesheet('island-fire', './island/flame.png', { frameWidth:128, frameHeight:192 });
           preloadTerrain(this);
@@ -1915,6 +1916,14 @@ export class GameManager {
       const cy = piece.y * TS + TS / 2;
       const s = piece.scale;
       const r = piece.rotation;
+
+      if(world.generation?.version===3 && piece.type==='hull' && g.scene.textures.exists('island-wreck')){
+        g.fillStyle(0x062326,.31).fillEllipse(cx+3,cy+4,94,24);
+        g.fillStyle(0x0b3636,.38).fillEllipse(cx,cy+1,82,17);
+        const wreck=g.scene.add.image(cx,cy,'island-wreck').setOrigin(.5,.76).setDisplaySize(116,57).setDepth(g.depth+.1);
+        g.once('destroy',()=>wreck.destroy());
+        continue;
+      }
 
       // Rotate helper
       const rotPt = (lx: number, ly: number): [number, number] => {

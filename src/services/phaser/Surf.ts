@@ -1,3 +1,4 @@
+import { cascade, fallsHead, stream } from './IslandShore';
 import type Phaser from 'phaser';
 import type { Tile } from '../../types/world';
 import { artHash, isLowShore } from './TerrainArt';
@@ -25,8 +26,24 @@ export class Surf {
       for (let x = px - 12; x <= px + 12; x++) {
         const tile = tiles[y]?.[x];
         if (tile?.type !== 'water') continue;
-        distance = Math.min(distance, Math.hypot(x - px, y - py));
         const seed = artHash(x, y);
+        if (stream(tile)) {
+          if (fallsHead(tiles,x,y)) cascade(g,x,y,size,t);
+          if (tile.landscape === 'river') {
+            const f = (t*.74+(seed%137)/137)%1;
+            const u=(x+.16+(seed%67)*.01)*size, v=(y+f)*size;
+            g.lineStyle(.85,0xb8fffb,.35*Math.sin(f*Math.PI));
+            g.lineBetween(u,v,u+Math.sin(y+f)*1.5,v+size*.22);
+          }
+          continue;
+        }
+        distance = Math.min(distance, Math.hypot(x - px, y - py));
+        if (tile.landscape === 'reef') {
+          const f=(t*.36+Math.sin(y*.56)*.15+(seed%23)/100+1)%1;
+          const u=(x+.8-f*.6)*size, v=(y+.5)*size;
+          g.lineStyle(1.35,0xd7fffd,.47*Math.sin(f*Math.PI));
+          g.lineBetween(u,v-size*.35,u+2,v+size*.35);
+        }
         const light = Math.max(0, Math.sin(t * 1.9 + seed % 31)) ** 4;
         if (light > 0.03) {
           const u = x * size + 8 + seed % 16 + Math.sin(phase + y) * 3;

@@ -1,0 +1,9 @@
+.island-atlas{height:100dvh;overflow:auto;background:radial-gradient(ellipse,#16373b,#07171d 72%);text-align:center;color:#ffe9bb;font:600 16px/1.35 Georgia,serif;padding:2vh 0}
+.island-atlas h1{font-size:clamp(23px,4vh,44px);letter-spacing:.07em}
+.island-atlas p{font:14px/1.5 system-ui;color:#d4d7c6}
+.island-atlas>div{position:relative;width:min(95vw,109vh);margin:2vh auto;border:4px ridge #bd955d;box-shadow:0 10px 40px #0009}
+.island-atlas canvas{width:100%;display:block}
+.island-atlas a{color:#f3d9a1}
+.island-atlas div a{position:absolute;transform:translate(-50%,-50%);border-radius:8px;padding:.3em .7em;background:#1f170feb;border:1px solid #dcb771;box-shadow:0 2px 6px #000a;font-size:clamp(11px,1.8vh,19px)}
+.island-atlas div a:hover,.island-atlas div a:focus-visible{background:#834516;color:white}
+@media(max-width:600px){.island-atlas div a{padding:2px 4px;font-size:10px}}

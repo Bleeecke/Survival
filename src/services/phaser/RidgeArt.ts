@@ -1,5 +1,6 @@
 import { collectCliffEdges, connectCliffEdges } from './CliffArt';
 import type { Tile } from '../../types/world';
+import { paintBasalt } from './Basalt';
 import { artHash } from './TerrainArt';
 
 // Fade the earth into grass at the head and foot of every incline.
@@ -8,8 +9,8 @@ function softened(source: HTMLImageElement) {
   const cached = prepared.get(source);
   if (cached) return cached;
   const canvas = document.createElement('canvas');
-  canvas.width = source.width;
-  canvas.height = source.height;
+  canvas.width = source.naturalWidth;
+  canvas.height = source.naturalHeight;
   const ctx = canvas.getContext('2d')!;
   ctx.drawImage(source,0,0);
   ctx.beginPath();
@@ -33,7 +34,11 @@ const normals = [[0,-1],[1,0],[0,1],[-1,0]] as const;
 // stones, shadows and path shoulders at seams, independent of the camera.
 export function paintRidges(ctx: CanvasRenderingContext2D, source: HTMLImageElement,
   tiles: Tile[][], x: number, y: number, span: number, size: number, scale: number) {
-  const edges = collectCliffEdges(tiles, x-2, y-2, x+span+1, y+span+1);
+  const channel = (tile:Tile) => tile.landscape==='river' || tile.landscape==='falls' || tile.landscape==='ford';
+  const edges = collectCliffEdges(tiles, x-3, y-3, x+span+2, y+span+2).filter(edge => {
+    const [nx,ny] = normals[edge.side];
+    return !channel(tiles[edge.y][edge.x]) && !channel(tiles[edge.y+ny][edge.x+nx]);
+  });
   if (!edges.length) return;
   const atlas = softened(source);
   ctx.save();
@@ -51,28 +56,70 @@ export function paintRidges(ctx: CanvasRenderingContext2D, source: HTMLImageElem
       vy += dy;
     }
     const angle = Math.atan2(-vx,vy);
-    return {e,mx,my,nx,ny,angle,seed:artHash(e.x,e.y,e.side)};
+    const seed=artHash(e.x,e.y,e.side);
+    const rocky=e.elevation>=3 || tiles[e.y+ny][e.x+nx].landscape==='rock' || e.difference>1;
+    const depth=(ny===1 ? 36 : ny===-1 ? 22 : 29) + (rocky ? 16 : 0) + Math.min(e.difference-1,2)*5 + seed%8;
+    return {e,mx,my,nx,ny,angle,seed,depth,rocky};
   });
-  for (const {e,mx,my,nx,ny,angle,seed} of local) {
-    if (e.ramp) continue;
-    const depth = 25 + Math.min(e.difference-1,2)*5 + seed%9;
+  // Lay down all contact shadows first. The foot of one column must never
+  // darken the crown of the next. Light enters from the upper left.
+  for(const {e,mx,my,nx,ny,angle,depth} of local){
+    if(e.ramp)continue;
     ctx.save();
-    ctx.translate(mx + nx*4, my + ny*4);
-    ctx.rotate(angle - Math.round(angle/Math.PI)*Math.PI + ((seed%17)-8)*.018);
-    if (seed&4) ctx.scale(-1,1);
-    ctx.shadowColor='#20140891';
-    ctx.shadowBlur=scale*3;
-    ctx.shadowOffsetY=scale*(2 + ny*3);
-    ctx.shadowOffsetX=scale*(1 + nx*3);
-    const rough = seed%3===0 || e.side===0 || !!nx;
-    const length = size*(1.36+(seed%7)*.035);
-    ctx.drawImage(atlas,rough?630:0,153,622,292,-length/2,-depth/2,length,depth);
-    if (seed%3 || nx) {
-      ctx.shadowBlur = 0;
-      const r = 11 + seed%14;
-      ctx.drawImage(atlas,702,735,466,377,(seed%20)-20,depth*.04,r,r*.75);
+    ctx.translate(mx+nx*7+4,my+ny*6+5);
+    ctx.rotate(angle);
+    ctx.scale(size,depth*.62);
+    const shade=ctx.createRadialGradient(0,0,0,0,0,1);
+    shade.addColorStop(0,'#1c1521be');
+    shade.addColorStop(.59,'#221b2559');
+    shade.addColorStop(1,'#23192900');
+    ctx.fillStyle=shade;
+    ctx.fillRect(-1,-1,2,2);
+    ctx.restore();
+  }
+  for(const {e,mx,my,nx,ny,angle,seed,depth,rocky} of local){
+    if(e.ramp)continue;
+    const length=size*(1.55+(seed%7)*.044);
+    ctx.save();
+    ctx.translate(mx+nx*3+seed%9-4,my+ny*4+seed%5-2);
+    // Keep pillars upright in the projected view even around east/west bends.
+    const slope=angle-Math.round(angle/Math.PI)*Math.PI;
+    ctx.rotate(slope*(nx ? .07 : .31) + ((seed%17)-8)*.011);
+    if(ny===1 && (rocky || seed%3)){
+      paintBasalt(ctx,source,seed,length,depth);
+    }else{
+      const w=nx ? depth*(.92+seed%5*.055) : length;
+      const h=nx ? length*1.08 : depth;
+      if(seed%2) ctx.scale(-1,1);
+      if(rocky && nx)paintBasalt(ctx,source,seed,w,h*.97);
+      ctx.drawImage(atlas,seed%3 ? 630 : 0,153,622,292,-w/2,-h/2,w,rocky && nx ? h*(.51+seed%7*.06) : h);
     }
     ctx.restore();
+    // Scatter talus and mossy rocks at irregular intervals, independently of
+    // the orientation of the wall, so rocks always sit on the ground.
+    if(ny===1 || (nx && rocky)){
+      const w=30+(seed%17);
+      const h=12+seed%9;
+      ctx.save();
+      ctx.translate(mx+nx*4,my+depth*.39);
+      if(seed%2)ctx.scale(-1,1);
+      ctx.drawImage(atlas,seed%3===0 ? 0 : 630,153,622,292,-w/2,-h*.64,w,h);
+      ctx.restore();
+    }
+    if(ny===1 && seed%4){
+      const width=15+(seed%17);
+      ctx.drawImage(atlas,702,735,466,377,mx-width*.6,my-depth*.42,width,width*.56);
+    }
+    const count=2+seed%3;
+    for(let i=0;i<count;i++){
+      const h=artHash(e.x,e.y,13+i);
+      const along=h%31-15;
+      const out=depth*.29+(h%5);
+      const r=i===0?15+h%13:5+h%9;
+      const baseX=mx+nx*out+ny*along-r/2;
+      const baseY=my+ny*out-nx*along-r*.44;
+      ctx.drawImage(atlas,702,735,466,377,baseX,baseY,r,r*.79);
+    }
   }
   // Path runs along the actual direction of travel. Blend paired openings
   // by drawing only the outside grass borders and scattering smaller stones.
@@ -87,9 +134,18 @@ export function paintRidges(ctx: CanvasRenderingContext2D, source: HTMLImageElem
     // At a bend a shared high tile can also lead to a perpendicular edge.
     const bend = local.some(p => p.e.ramp && p.e.x===e.x && p.e.y===e.y
       && p.e.side!==e.side && (p.e.joinsAfter || p.e.joinsBefore));
-    const length = bend && !left && !right ? 48 : 76;
+    const length = bend && !left && !right ? 48 : 88;
     ctx.globalAlpha=length===48 ? .62 : .94;
-    ctx.drawImage(atlas,sx,628,end-sx,624,-w,-length/2,size,length);
+    // Gently bow single tracks towards the open ground. Keep the centre
+    // of the crossing aligned with its tile and paired tracks flush.
+    const bendAmount=left || right || bend ? 0 : (seed%2?1:-1)*5;
+    const strips=bendAmount ? 24 : 1;
+    for(let strip=0;strip<strips;strip++){
+      const t=strip/strips;
+      const offset=Math.sin((t-.5)*Math.PI*2)*bendAmount;
+      ctx.drawImage(atlas,sx,628+t*624,end-sx,624/strips,
+        offset-w,(t-.5)*length,size,length/strips+.3);
+    }
     ctx.globalAlpha=1;
     for (const sign of [-1,1]) {
       if (sign<0?left:right) continue;

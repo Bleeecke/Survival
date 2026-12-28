@@ -1,3 +1,4 @@
+import { paintShore, stream } from './IslandShore';
 import { paintRidges } from './RidgeArt';
 import type Phaser from 'phaser';
 import type { Tile } from '../../types/world';
@@ -19,6 +20,7 @@ interface Ground {
   jungle: number;
   stone: number;
   depth: number;
+  fresh: number;
 }
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
@@ -46,7 +48,7 @@ function wrapAtlas(atlas: ImageData) {
 // island or pool keeps the majority vote at its own centre.
 function ground(tiles: Tile[][], x: number, y: number): Ground {
   const type = tiles[y]?.[x]?.type ?? 'water';
-  let water = type === 'water' ? 0.58 : 0;
+  let water = type === 'water' || tiles[y]?.[x]?.landscape === 'ford' ? 0.58 : 0;
   let depth = 1;
   let relief = 0;
   const tile = tiles[y]?.[x];
@@ -60,14 +62,19 @@ function ground(tiles: Tile[][], x: number, y: number): Ground {
       const weight = tile.isRamp || other.isRamp ? .5 : 1;
       relief += weight * (diff > 0 ? .12 : diff < 0 ? -.21 : 0);
     }
-    if (neighbor !== 'water') depth = Math.min(depth, Math.sqrt(dx * dx + dy * dy) / 5);
+    if (neighbor !== 'water' && other?.landscape !== 'ford') depth = Math.min(depth, Math.sqrt(dx * dx + dy * dy) / 5);
     else if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && (dx || dy)) water += dx && dy ? 0.025 : 0.08;
   }
+  const fresh = stream(tile);
+  const rocky = tile?.landscape === 'rock';
+  if (tile?.landscape === 'lagoon') depth = depth*.28 + .05*Math.sin(x*.48+y*.21);
+  if (tile?.landscape === 'reef') depth *= .46;
+  if (fresh) depth = tile?.landscape === 'ford' ? .08 : .47;
   return {
-    water, depth, relief:Math.max(-.25,Math.min(.16,relief)),
-    sand: +(type === 'beach' || type === 'sand' || type === 'water'),
+    water, depth, fresh: +fresh, relief:Math.max(-.25,Math.min(.16,relief)),
+    sand: +(!fresh && !rocky) * +(type === 'beach' || type === 'sand' || type === 'water'),
     jungle: type === 'sparse_forest' ? 0.45 : type === 'forest' || type === 'dense_jungle' ? 1 : type === 'tall_grass' ? 0.2 : 0,
-    stone: type === 'hills' ? 0.46 : +(type === 'rock' || type === 'impassable' || type === 'mountain'),
+    stone: rocky ? .94 : type === 'hills' ? 0.46 : +(type === 'rock' || type === 'impassable' || type === 'mountain'),
   };
 }
 
@@ -116,7 +123,8 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
       const base = i*7;
       const ripple = 0.019 * (offsets[base+1] * cos12 + offsets[base+2] * sin12)
         + 0.011 * (offsets[base+3] * cos5 + offsets[base+4] * sin5);
-      const tide = water + ripple - 0.5;
+      const fresh = mix(mix(a.fresh,b.fresh,u),mix(c.fresh,d.fresh,u),v);
+      const tide = water + ripple + fresh*(sin49*.08+cos12*.038+offsets[base+1]*.03) - 0.5;
       const k = (j * width + i) * 4;
       const s = 4 * (Math.floor(2.65 * x + shift + 64) % period + 3)
         + row * (Math.floor(3.05 * y + offsets[base] + 64) % period + 3);
@@ -132,7 +140,14 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
         out[k]   = mix(mix(src[dry] * (1 - wet), src[sea] * shade + deep * 4, amount), 255, clamp(surf));
         out[k+1] = mix(mix(src[dry+1] * (1 - wet), src[sea+1] * shade + deep * 42, amount), 255, clamp(surf));
         out[k+2] = mix(mix(src[dry+2] * (1 - wet), src[sea+2] * shade + deep * 72, amount), 248, clamp(surf));
-        if (Math.abs(tide) < 0.021 && i > 0 && j > 0 && i < width-1 && j < width-1 && px % scale === 0 && py % scale === 0) {
+        if (fresh > 0) {
+          const shadow = clamp(fresh*2.7);
+          const light = clamp(.54+tide*1.63);
+          out[k] = mix(out[k],src[sea]*.44*light,shadow);
+          out[k+1] = mix(out[k+1],(src[sea+1]*.6+17)*light,shadow);
+          out[k+2] = mix(out[k+2],(src[sea+2]*.59+18)*light,shadow);
+        }
+        if (fresh < .15 && Math.abs(tide) < 0.021 && i > 0 && j > 0 && i < width-1 && j < width-1 && px % scale === 0 && py % scale === 0) {
           const nx = mix(a.water - b.water, c.water - d.water, v);
           const ny = mix(a.water - c.water, b.water - d.water, u);
           foam.push({ x, y, nx, ny });
@@ -140,7 +155,8 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
       } else {
         const sand = mix(mix(a.sand,b.sand,u),mix(c.sand,d.sand,u),v);
         const jungle = mix(mix(a.jungle,b.jungle,u),mix(c.jungle,d.jungle,u),v);
-        const stone = mix(mix(a.stone,b.stone,u),mix(c.stone,d.stone,u),v);
+        const scree = mix(mix(a.stone,b.stone,u),mix(c.stone,d.stone,u),v);
+        const stone = scree * clamp(.82 + .19 * sin49 + .19 * offsets[base+5] + ripple*4);
         const rough = ripple * 2 + (n - 0.5) * 0.1 + (src[s+1] - 140) / 700;
         const shore = clamp((sand - 0.33 - rough) * 3);
         const woods = clamp(jungle + rough * 0.4);
@@ -148,7 +164,8 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
         const slope = 0.97 + light + 0.08 * (offsets[base+5] * cos49 + offsets[base+6] * sin49);
         const dry = s + 4 * half;
         const leaves = dry + ocean;
-        const rock = src[leaves+1] * 0.55 + src[dry+1] * 0.4;
+        const grain = (src[dry+1]-185)*.63+(src[s+1]-110)*.28;
+        const rock = 131 + grain + ripple*385 + (n-.5)*18;
         out[k]   = mix(mix(mix(src[s] * 0.91, src[leaves] * 0.74, woods), rock, stone), src[dry], shore) * slope;
         out[k+1] = mix(mix(mix(src[s+1] * 1.05, src[leaves+1] * 0.94, woods), rock * 0.96, stone), src[dry+1], shore) * slope;
         out[k+2] = mix(mix(mix(src[s+2] + 26, src[leaves+2] + 12, woods), rock * 0.86, stone), src[dry+2], shore) * slope;
@@ -158,6 +175,7 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
   }
   texture.context.putImageData(pixels, 0, 0);
   paintRidges(texture.context, ridges, tiles, tx, ty, SIDE, size, scale);
+  paintShore(texture.context,ridges,tiles,tx,ty,SIDE,size,scale);
   texture.refresh();
 }
 

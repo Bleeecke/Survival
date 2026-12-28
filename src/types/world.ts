@@ -7,6 +7,7 @@ export interface StoredItem extends ItemCondition {
 }
 
 export interface Tile {
+  landscape?: 'river' | 'falls' | 'reef' | 'rock' | 'lagoon' | 'ford';
   id: string;
   type: string;
   walkable: boolean;

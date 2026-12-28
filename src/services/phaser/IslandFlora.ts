@@ -80,7 +80,7 @@ export function floraTexture(scene: Phaser.Scene, type: string, seed: number, qu
   const spec = art[type];
   if (!spec || !scene.textures.exists('flora-' + spec.source[0])) return null;
   const isPalm = type === 'palm_tree';
-  const variant = isPalm ? seed % 4 : spec.tree || spec.fruit ? seed % 3 : 0;
+  const variant = isPalm ? seed % 4 : spec.mineral ? seed%4 : spec.tree || spec.fruit ? seed % 3 : 0;
   const state = spec.fruit ? Math.min(quantity, isPalm ? 5 : 4)
     : spec.mineral ? Math.ceil(3 * quantity / Math.max(1, max))
     : type === 'vine_tree' || type === 'fern' ? Number(quantity > 0) : 0;
@@ -88,7 +88,7 @@ export function floraTexture(scene: Phaser.Scene, type: string, seed: number, qu
   const { w, h } = spec;
   const source = isPalm && variant % 2 === 0 ? leaning
     : (type === 'wood' || type === 'large_tree') && variant === 2 ? mango : spec.source;
-  const mirrored = isPalm ? variant >= 2 : type === 'wood' && variant === 1;
+  const mirrored = spec.mineral ? variant%2===1 : isPalm ? variant >= 2 : type === 'wood' && variant === 1;
   const root = mirrored ? 1 - (source[5] ?? 0.5) : source[5] ?? 0.5;
   const resolution = h > 135 ? 2 : 3;
   const width = Math.ceil(w + h * 0.45) + 6, height = h + 12;
@@ -133,6 +133,10 @@ export function floraTexture(scene: Phaser.Scene, type: string, seed: number, qu
     ctx.restore();
     ctx.save();
     ctx.translate(x, y);
+    if(spec.mineral && variant>=2){
+      ctx.filter='saturate(.6) brightness(.83)';
+      ctx.scale(.95,.83);
+    }
     body(shrink);
     ctx.restore();
     if (spec.tree && source !== palm && source !== leaning && source !== bamboo) {

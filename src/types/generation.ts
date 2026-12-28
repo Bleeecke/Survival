@@ -17,6 +17,6 @@ export interface IslandSettings {
 }
 
 export interface IslandGeneration {
-  version: 2;
+  version: 2 | 3;
   settings: IslandSettings;
 }
