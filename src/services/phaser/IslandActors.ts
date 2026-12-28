@@ -100,16 +100,14 @@ interface Animal {
 
 export function drawBeachAnimal(a: Animal, kind: 'turtle' | 'crab') {
   const turtle = kind === 'turtle';
-  const hiding = a.state === 'hiding';
   const step = Math.floor(Math.abs(a.stateTimer) / (turtle ? 350 : 130)) % 2;
   const frame = turtle ? (a.state === 'wander' ? 16 + step : 15)
     : a.state === 'flee' ? 20 : a.state === 'wander' ? 18 + step : 18;
-  const size = turtle ? (hiding ? 28 : 36) : 22;
+  // Frame 15 already has tucked flippers. Keep its full silhouette and
+  // shell size when the player approaches, including when facing left.
+  const size = turtle ? 36 : 22;
   const sprite = actor(a.g, frame, a.px, a.py, size, a.facingLeft);
   if (!sprite) return false;
-  // The head is on the right of the unmirrored resting frame.
-  if (hiding) sprite.setCrop(10, 35, 101, 72);
-  else sprite.setCrop();
   a.g.setPosition(a.px, a.py);
   contactShadow(a.g, 0, turtle ? 6 : 5, size * 0.85);
   return true;

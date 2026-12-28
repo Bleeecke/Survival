@@ -712,3 +712,26 @@ test('click harvest can stop beside a solid fruit tree',()=>{
   const path=collision.approach({x:48,y:144},tree);
   assert.deepEqual(path.at(-1),{x:112,y:144});
 });
+
+test('turtles stay whole and anchored when startled in either direction',()=>{
+  const {drawBeachAnimal}=require('../src/services/phaser/IslandActors.ts');
+  for(const facingLeft of [true,false]){
+    const sprite={
+      texture:{key:'island-actors'},frame:{name:15},depth:3,
+      setPosition(x,y){this.xy=[x,y];return this},setVisible(){return this},
+      setFrame(name){this.frame.name=name;return this},
+      setFlipX(value){this.flip=value;return this},
+      setDisplaySize(w,h){this.size=[w,h];return this},
+      setCrop(...args){assert.equal(args.length,0,'no rectangular clipping')}
+    };
+    const g={scene:{textures:{exists:()=>true},add:{image:()=>sprite}},depth:3,visible:true,
+      once(){},setPosition(){},fillStyle(){return this},fillEllipse(){return this}};
+    for(const state of ['wander','hiding','idle']){
+      assert.ok(drawBeachAnimal({px:80,py:90,stateTimer:500,state,facingLeft,g},'turtle'));
+      assert.deepEqual(sprite.size,[36,36]);
+      assert.deepEqual(sprite.xy,[80,90]);
+      assert.equal(sprite.flip,facingLeft);
+      assert.equal(sprite.frame.name,state==='wander'?17:15);
+    }
+  }
+});
