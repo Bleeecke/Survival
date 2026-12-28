@@ -6,7 +6,7 @@ import './IslandAtlas.css';
 
 const stops=[
   ['bucht','Schiffbruchbucht',124,194],['fall','Wasserfall',96,82],
-  ['pass','Bergpass',53,101],['lagune','Lagune',194,100],
+  ['pass','Bergpass',36,83],['lagune','Lagune',194,100],
   ['furt','Furt',90,96],['klippe','Nordklippen',108,17],
 ] as const;
 const width=1250,height=850;

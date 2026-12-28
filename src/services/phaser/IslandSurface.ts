@@ -1,5 +1,5 @@
 import { paintShore, stream } from './IslandShore';
-import { paintRidges } from './RidgeArt';
+import { Relief, rise } from './Relief';
 import type Phaser from 'phaser';
 import type { Tile } from '../../types/world';
 import { artHash } from './TerrainArt';
@@ -7,6 +7,7 @@ import { artHash } from './TerrainArt';
 const ATLAS = 'island-ground';
 const SIDE = 4; // cells per cached patch
 export function preloadTerrain(scene: Phaser.Scene) {
+  scene.load.image('basalt-face','./island/terrain/basalt.png');
   scene.load.image('island-ridges', './island/terrain/ridge.webp');
   scene.load.image(ATLAS, './island/terrain/ground.webp');
 }
@@ -81,7 +82,8 @@ function ground(tiles: Tile[][], x: number, y: number): Ground {
 // CPU-composite only newly exposed patches. All samples (including the overlap
 // used for linear filtering) are in world coordinates, independent of camera.
 function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: number,
-               scale: number, atlas: ImageData, ridges: HTMLImageElement) {
+               scale: number, atlas: ImageData, ridges: HTMLImageElement, terrain:Relief, basalt:ImageData) {
+  const {points,n:cols}=terrain.mesh(tx*size,ty*size,SIDE*size);
   const { texture, foam } = patch;
   foam.length = 0;
   const stride = size * scale;
@@ -101,13 +103,13 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
     offsets[i*7+5] = Math.sin(x / 27);
     offsets[i*7+6] = Math.cos(x / 27);
   }
-  const samples = Array.from({ length: SIDE + 2 }, (_, y) =>
+  const samples = Array.from({ length: SIDE + 2 + Math.ceil(3*rise/size) }, (_, y) =>
     Array.from({ length: SIDE + 2 }, (_, x) => ground(tiles, tx + x - 1, ty + y - 1)));
   for (let j = 0; j < width; j++) {
     const py = ty * stride + j - 1;
     const y = py / scale;
-    const vy = (j - 1) / stride + 0.5;
-    const iy = Math.floor(vy), v = vy - iy;
+    const meshY=(j-1)/(4*scale)+1;
+    const my=Math.floor(meshY),fy=meshY-my;
     const shift = 7 * Math.sin(y / 21) + 10 * Math.cos(y / 47);
     const sin12 = Math.sin(y/12), cos12 = Math.cos(y/12);
     const sin5 = Math.sin(y/5), cos5 = Math.cos(y/5);
@@ -115,6 +117,14 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
     for (let i = 0; i < width; i++) {
       const px = tx * stride + i - 1;
       const x = px / scale;
+      const meshX=(i-1)/(4*scale)+1;
+      const mx=Math.floor(meshX),fx=meshX-mx;
+      const top=(my*cols+mx)*5,bottom=top+cols*5;
+      const sample=(k:number)=>mix(mix(points[top+k],points[top+k+5],fx),
+        mix(points[bottom+k],points[bottom+k+5],fx),fy);
+      const lift=sample(0);
+      const vy=(j-1+lift*scale)/stride+.5;
+      const iy=Math.floor(vy),v=vy-iy;
       const ux = (i - 1) / stride + 0.5;
       const ix = Math.floor(ux), u = ux - ix;
       const a = samples[iy][ix], b = samples[iy][ix + 1], c = samples[iy + 1][ix], d = samples[iy + 1][ix + 1];
@@ -127,7 +137,7 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
       const tide = water + ripple + fresh*(sin49*.08+cos12*.038+offsets[base+1]*.03) - 0.5;
       const k = (j * width + i) * 4;
       const s = 4 * (Math.floor(2.65 * x + shift + 64) % period + 3)
-        + row * (Math.floor(3.05 * y + offsets[base] + 64) % period + 3);
+        + row * (Math.floor(3.05 * (y+lift) + offsets[base] + 64) % period + 3);
       if (tide > -0.17) {
         const deep = clamp((mix(mix(a.depth,b.depth,u),mix(c.depth,d.depth,u),v) - 0.25) * 1.17);
         const wet = clamp(1 + tide * 6) * 0.18;
@@ -170,11 +180,55 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
         out[k+1] = mix(mix(mix(src[s+1] * 1.05, src[leaves+1] * 0.94, woods), rock * 0.96, stone), src[dry+1], shore) * slope;
         out[k+2] = mix(mix(mix(src[s+2] + 26, src[leaves+2] + 12, woods), rock * 0.86, stone), src[dry+2], shore) * slope;
       }
+      // Shade one continuous face per sample. No overlapping cliff sprites.
+      const dx=sample(1), dy=sample(2), path=sample(3);
+      const shadow=sample(4);
+      if(tide<-.13 && (dx || dy || shadow || path)){
+        const grit=ripple*2+(n-.5)*.09;
+        const trail=clamp((path-.2+grit)*2.65);
+        const steep=Math.sqrt(dx*dx+dy*dy);
+        const face=clamp((steep-.38+grit)*1.75)*(1-trail);
+        const stoneX=Math.floor(3.1*x+11*sin49+34)%basalt.width;
+        const stoneY=Math.floor(3.1*y+14*offsets[base+5]+41)%basalt.height;
+        const bIndex=(stoneY*basalt.width+stoneX)*4;
+        const normal=(dx*.56+dy*.31)/Math.sqrt(1+steep*steep);
+        const foot=1-shadow*(1-.48*face-.68*trail);
+        const sun=1.26+normal;
+        const moss=clamp((src[s+1]-86)*.016+grit)*clamp((1.6-steep)*.64)*(1-trail);
+        const gravel=basalt.data[bIndex+1]-85;
+        const earth=src[s+4*half+1]*.68+grit*116+gravel*.34;
+        const edge=clamp((-.13-tide)*6);
+        for(let q=0;q<3;q++){
+          const soil=mix(out[k+q],earth*(q===0?1.12:q===1?.83:.55),trail*.86);
+          const cliff=mix(basalt.data[bIndex+q]*sun+10,src[s+q]*.78,moss*.66);
+          const shade=mix(soil*(1+normal*.24),cliff,face);
+          out[k+q]=mix(out[k+q],shade*foot,edge);
+        }
+      }
       out[k+3] = 255;
     }
   }
   texture.context.putImageData(pixels, 0, 0);
-  paintRidges(texture.context, ridges, tiles, tx, ty, SIDE, size, scale);
+
+  // Project loose gravel along ramp shoulders using the terrain coordinates.
+  const ctx=texture.context;
+  ctx.save();
+  ctx.setTransform(scale,0,0,scale,1-tx*stride,1-ty*stride);
+  for(let j=ty-1;j<=ty+SIDE+4;j++)for(let i=tx-1;i<=tx+SIDE;i++){
+    const tile=tiles[j]?.[i];
+    if(!tile?.isRamp)continue;
+    for(let k=0;k<34;k++){
+      const seed=artHash(i,j,k+78);
+      const x=(i+.5)*size+(seed%49-24),y=(j+.5)*size+((seed>>>9)%53-26);
+      const py=terrain.project(x,y);
+      const r=.32+((seed>>>17)%15)*.084;
+      ctx.fillStyle='#27190678';
+      ctx.beginPath();ctx.ellipse(x+.3,py+.5,r*1.35,r*.78,0,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle=seed%2?'#b8a47a':'#91866e';
+      ctx.beginPath();ctx.ellipse(x,py,r,r*.67,0,0,Math.PI*2);ctx.fill();
+    }
+  }
+  ctx.restore();
   paintShore(texture.context,ridges,tiles,tx,ty,SIDE,size,scale);
   texture.refresh();
 }
@@ -182,6 +236,8 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
 export class IslandSurface {
   private patches = new Map<string, Patch>();
   private atlas?: ImageData;
+  private basalt!: ImageData;
+  relief!: Relief;
   private scale = 1;
   private serial = 0;
   render(scene: Phaser.Scene, tiles: Tile[][], size: number, x0: number, y0: number, x1: number, y1: number) {
@@ -196,6 +252,9 @@ export class IslandSurface {
       context.drawImage(source, 0, 0);
       this.atlas = context.getImageData(0, 0, canvas.width, canvas.height);
       wrapAtlas(this.atlas);
+      canvas.width=canvas.height=1024;
+      context.drawImage(scene.textures.get('basalt-face').getSourceImage() as HTMLImageElement,0,0,1024,1024);
+      this.basalt=context.getImageData(0,0,1024,1024);
     }
     // Keep the pixel budget bounded when zoomed all the way out.
     const camera = scene.cameras.main;
@@ -229,7 +288,7 @@ export class IslandSurface {
           patch = { texture, image, foam: [] };
         }
         patch.image.setPosition(x * size - 1 / this.scale, y * size - 1 / this.scale);
-        paint(patch, tiles, x, y, size, this.scale, this.atlas, scene.textures.get('island-ridges').getSourceImage() as HTMLImageElement);
+        paint(patch, tiles, x, y, size, this.scale, this.atlas, scene.textures.get('island-ridges').getSourceImage() as HTMLImageElement,this.relief,this.basalt);
         this.patches.set(id, patch);
       }
     }

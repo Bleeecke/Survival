@@ -1,3 +1,4 @@
+import type { Relief } from './Relief';
 import type { DroppedItem, WorldResource } from '../../types/world';
 import { RESOURCE_NAMES } from '../../data/discoveries';
 import { WORLD_CONFIG } from '../../data/worldConfig';
@@ -55,7 +56,7 @@ export class IslandLoot {
     window.removeEventListener('keyup',this.onAlt);
     window.removeEventListener('blur',this.reset);
   }
-  update(cam:Phaser.Cameras.Scene2D.Camera, finds:Find[], px:number,py:number, sight:number, active:string){
+  update(cam:Phaser.Cameras.Scene2D.Camera, finds:Find[], px:number,py:number, sight:number, active:string, relief:Relief){
     const nearest=active || closestLabel(finds,px,py);
     const live=new Set<string>();
     const boxes=[{x:cam.width/2,y:cam.height/2-14*cam.zoom,w:10*cam.zoom}];
@@ -66,7 +67,7 @@ export class IslandLoot {
       if(distance>sight || !f.quantity) continue;
       const x=Math.round(((f.x+.5)*size-view.x)*cam.zoom);
       const crop='type' in f ? crops[f.type] : undefined;
-      const y=Math.round(((f.y+1)*size-(crop?.[1] ?? size*.34)-view.y)*cam.zoom);
+      const y=Math.round(((f.y+1)*size-relief.tile(f.x,f.y)-(crop?.[1] ?? size*.34)-view.y)*cam.zoom);
       if(x<0 || y<0 || x>cam.width || y>cam.height)continue;
       live.add(f.id);
       let mark=this.marks.get(f.id);
