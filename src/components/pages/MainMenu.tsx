@@ -34,7 +34,7 @@ export default function MainMenu() {
   const resetTutorial   = useTutorialStore(s => s.resetTutorial);
   const hasSave         = !!useWorldStore(s => s.world);
 
-  const handleNewGame = async (camp = false, hillside = false) => {
+  const handleNewGame = async (camp = false, hillside = false, harvest = false) => {
     if (creating) return;
     setCreating(true);
     let world;
@@ -42,7 +42,7 @@ export default function MainMenu() {
       const text = islandSeed.trim();
       if (text && !/^\d+$/.test(text)) throw new Error('Bitte einen nichtnegativen ganzzahligen Seed eingeben oder das Feld leer lassen.');
       const seed = text ? Number(text) : Math.floor(Math.random() * 1_000_000);
-      world = camp ? (await import('../../services/phaser/beachCamp')).beachCamp(hillside) : new WorldGenerator().generate(seed, islandSettings);
+      world = camp ? (await import('../../services/phaser/beachCamp')).beachCamp(hillside, harvest) : new WorldGenerator().generate(seed, islandSettings);
       setGenerationError('');
     } catch (error) {
       setGenerationError(error instanceof Error ? error.message : 'Die Insel konnte nicht erstellt werden.');
@@ -50,7 +50,7 @@ export default function MainMenu() {
       return;
     }
     try {
-      await createNewGame(hillside ? 'Aufgang' : camp ? 'Strandlager' : saveName, () => {
+      await createNewGame(hillside ? 'Aufgang' : harvest ? 'Ernte' : camp ? 'Strandlager' : saveName, () => {
         resetGame();
         useCraftingStore.setState({ job: null, failures: {}, message: '' });
         resetPlayer();
@@ -65,6 +65,7 @@ export default function MainMenu() {
         if (camp) {
           useTutorialStore.getState().skipTutorial();
           usePlayerStore.getState().setDirection('up');
+          if (harvest) usePlayerStore.getState().addToInventory('stone_axe', 1);
           // Existing camp knowledge is loaded silently like a restored island.
           useJournalStore.setState({ discoveryProgress: null });
           for (const id of ['sticks', 'palm_leaf', 'flint', 'pebbles']) usePlayerStore.getState().addToInventory(id, 3);
@@ -80,10 +81,10 @@ export default function MainMenu() {
   const started = useRef(false);
   useEffect(() => {
     const query = new URLSearchParams(location.search);
-    if (started.current || !(query.has('lager') || query.has('hang'))) return;
+    if (started.current || !(query.has('lager') || query.has('hang') || query.has('ernte'))) return;
     started.current = true;
     history.replaceState(null, '', location.pathname);
-    void handleNewGame(true, query.has('hang'));
+    void handleNewGame(true, query.has('hang'), query.has('ernte'));
   });
 
   const handleLoadGame = () => {

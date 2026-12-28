@@ -1,7 +1,7 @@
 import { WorldGenerator } from './WorldGenerator';
 
 // A regular, saveable island with an equipped beach camp for visual playtesting.
-export function beachCamp(hillside = false) {
+export function beachCamp(hillside = false, harvest = false) {
   const world = new WorldGenerator().generate(2026);
   world.spawnX = 81;
   world.spawnY = 207;
@@ -34,6 +34,11 @@ export function beachCamp(hillside = false) {
     { id:'strand-feuer', type:'campfire', x:82, y:205, fuel:3, ...health },
     { id:'strand-tisch', type:'arbeitsplatz', x:84, y:205, ...health },
   );
+  if (harvest && !hillside) {
+    world.spawnX = 77;
+    resource('exotic_fruit',-3,-1,3);
+    resource('berry_bush',-5,0,3);
+  }
   if (hillside) {
     world.spawnX = 97;
     world.spawnY = 205;

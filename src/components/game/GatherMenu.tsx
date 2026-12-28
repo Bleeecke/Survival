@@ -2,7 +2,7 @@ import { useGameStore } from '../../store/gameStore';
 import { usePlayerStore } from '../../store/playerStore';
 
 const ITEM_NAMES: Record<string, string> = {
-  wood: 'Holz', stone: 'Stein', food: 'Beeren', sticks: 'Äste',
+  berry_bush: 'Beerenstrauch', wood: 'Holz', stone: 'Stein', food: 'Beeren', sticks: 'Äste',
   pebbles: 'Bruchstein', flint: 'Feuerstein', driftwood: 'Treibholz',
   shells: 'Muscheln', palm_leaf: 'Palmenblatt', herbs: 'Kräuter',
   fiber: 'Fasern', mushroom: 'Pilze', exotic_fruit: 'Exotische Frucht',
@@ -10,7 +10,7 @@ const ITEM_NAMES: Record<string, string> = {
 };
 
 const ITEM_ICON: Record<string, string> = {
-  wood: '🪵', stone: '🪨', food: '🫐', sticks: '🌿', pebbles: '⚪',
+  berry_bush: '🫐', wood: '🪵', stone: '🪨', food: '🫐', sticks: '🌿', pebbles: '⚪',
   flint: '🔶', driftwood: '🪵', shells: '🐚', palm_leaf: '🌴',
   herbs: '🌿', fiber: '🌾', mushroom: '🍄', exotic_fruit: '🍊',
   vine: '🌿', iron_ore: '🟤', spring: '💧', puddle: '💧', palm_tree: '🌴', fern: '🌿',

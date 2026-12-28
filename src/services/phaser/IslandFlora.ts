@@ -9,7 +9,6 @@ const bamboo: Crop = ['canopy', 872, 8, 382, 612];
 const rainforest: Crop = ['canopy', 0, 645, 384, 566];
 const banyan: Crop = ['canopy', 386, 638, 468, 573];
 const mango: Crop = ['canopy', 856, 660, 398, 550, 0.53];
-const banana: Crop = ['trees', 861, 0, 393, 402];
 const flowers: Crop = ['trees', 0, 831, 411, 416];
 const stones: Crop = ['trees', 823, 831, 431, 414];
 const item = (index: number): Crop => ['items', (index % 4) * 313, Math.floor(index / 4) * 313, 313, 313];
@@ -25,7 +24,7 @@ const art: Record<string, Art> = {
   banyan_tree: { source: banyan, w: 248, h: 226, tree: true },
   breadfruit_tree: { source: mango, w: 83, h: 89, tree: true, fruit: '#e1d557' },
   cacao_tree: { source: mango, w: 58, h: 70, tree: true, fruit: '#db734c' },
-  exotic_fruit: { source: banana, w: 65, h: 73, tree: true, fruit: '#ff9732' },
+  exotic_fruit: { source: mango, w: 80, h: 89, tree: true, fruit: '#ff9732' },
   pandanus: { source: flowers, w: 56, h: 49 },
   bamboo: { source: bamboo, w: 57, h: 98, tree: true },
   stone: { source: stones, w: 61, h: 46, mineral: true },
@@ -53,14 +52,36 @@ export function preloadFlora(scene: Phaser.Scene) {
   }
 }
 
+// Anchors on the actual branches, in fractions of the source crop. Keep
+// their order stable so picking a fruit never moves its neighbours.
+const clusters = [
+  [[.36,.40,1.04],[.69,.44,.91],[.27,.33,.84],[.58,.22,.85]],
+  [[.63,.32,1],[.28,.45,.86],[.71,.4,.92],[.44,.24,.89]],
+  [[.47,.47,1.02],[.2,.35,.92],[.68,.29,.88],[.56,.42,.8]],
+];
+const berries = [
+  [[.31,.53,1],[.66,.35,.87],[.72,.62,.94],[.43,.3,.76]],
+  [[.48,.57,.97],[.69,.42,.88],[.3,.34,.92],[.23,.58,.8]],
+  [[.42,.34,.86],[.28,.6,.96],[.68,.49,.94],[.54,.66,.86]],
+];
+
+export function harvestArt(type: string, seed: number, quantity: number) {
+  const count = Math.max(0, Math.min(4, quantity));
+  return {
+    anchors: (type === 'berry_bush' ? berries : clusters)[seed % 3].slice(0, count),
+    nuts: type === 'palm_tree' ? count : 0,
+    fronds: type === 'palm_tree' ? Math.min(3, Math.ceil(quantity / 2)) : 0,
+  };
+}
+
 // Composite at high resolution once per appearance, never once per instance.
 // The same origin applies to all harvest states, including the empty crown.
 export function floraTexture(scene: Phaser.Scene, type: string, seed: number, quantity: number, max: number) {
   const spec = art[type];
   if (!spec || !scene.textures.exists('flora-' + spec.source[0])) return null;
   const isPalm = type === 'palm_tree';
-  const variant = isPalm ? seed % 4 : spec.tree ? seed % 3 : 0;
-  const state = spec.fruit ? (quantity >= 3 ? 2 : Number(quantity > 0))
+  const variant = isPalm ? seed % 4 : spec.tree || spec.fruit ? seed % 3 : 0;
+  const state = spec.fruit ? Math.min(quantity, isPalm ? 5 : 4)
     : spec.mineral ? Math.ceil(3 * quantity / Math.max(1, max))
     : type === 'vine_tree' || type === 'fern' ? Number(quantity > 0) : 0;
   const key = `island-flora:${type}:${variant}:${state}`;
@@ -119,27 +140,60 @@ export function floraTexture(scene: Phaser.Scene, type: string, seed: number, qu
       draw(variant === 2 ? item(8) : flowers, x - size * (variant === 1 ? 0.17 : 0.87), y - size * 0.68, size, size * 0.75);
     }
     if (spec.fruit && state) {
-      const isBerry = type === 'berry_bush';
-      const cx = 3 + w * (source === leaning ? (mirrored ? 0.45 : 0.55) : 0.5);
-      const cy = 3 + h * (source === leaning ? 0.39 : isPalm ? 0.35 : 0.5);
-      const radius = isBerry ? 2.15 : 3.75;
-      const count = state === 1 ? 2 : isPalm ? 5 : 8;
-      for (let i = 0; i < count; i++) {
-        if (isPalm) {
-          const [dx, dy, size] = [[-7,1,7],[2,4,8],[6,-1,7],[-4,6,8],[-1,-1,9]][i];
-          draw(item(0), cx + dx - size / 2, cy + dy - size / 2, size, size * 1.1);
-          continue;
+      const harvest = harvestArt(type, seed, state);
+      if (isPalm) {
+        const crown = source === leaning ? .55 : .485;
+        const cx = 3 + w * (mirrored ? 1 - crown : crown);
+        const cy = 3 + h * (source === leaning ? .345 : .317);
+        ctx.save();
+        ctx.translate(cx,cy);
+        if (mirrored) ctx.scale(-1,1);
+        for (const [angle,length] of [[-.94,38],[-.27,46],[-1.39,42]].slice(0,harvest.fronds)) {
+          ctx.save();
+          ctx.rotate(angle);
+          draw(item(4),-length*.86,-length*.12,length,length);
+          ctx.restore();
         }
-        const fx = cx + w * 0.31 * Math.cos(i * 2.4);
-        const fy = cy + h * 0.19 * Math.sin(i * 2.4);
-        const shade = ctx.createRadialGradient(fx - 1, fy - 1, 0, fx, fy, radius);
-        shade.addColorStop(0, '#fff0af');
-        shade.addColorStop(0.35, spec.fruit);
-        shade.addColorStop(1, '#4b3214');
-        ctx.fillStyle = shade;
-        ctx.beginPath();
-        ctx.arc(fx, fy, radius, 0, Math.PI * 2);
-        ctx.fill();
+        for (const [dx,dy,size] of [[-5,3,9],[3,1,8],[.5,7,9],[7,6,7]].slice(0,harvest.nuts)) {
+          draw(item(0), dx-size/2, dy-size/2, size, size*1.1);
+        }
+        ctx.restore();
+      } else {
+        const berry = type === 'berry_bush';
+        for (const [u,v,scale] of harvest.anchors) {
+          ctx.save();
+          ctx.translate(3+w*u,3+h*v);
+          ctx.rotate((u-.5)*1.6);
+          ctx.scale(scale,scale);
+          const fruit = (dx:number,dy:number,r:number) => {
+            ctx.save();
+            ctx.translate(dx,dy);
+            ctx.scale(r,r*(berry ? 1.05 : 1.32));
+            ctx.fillStyle = 'rgba(24,16,5,.55)';
+            ctx.beginPath(); ctx.arc(.25,.26,1.06,0,Math.PI*2); ctx.fill();
+            const shade = ctx.createRadialGradient(-.36,-.45,0,0,0,1.04);
+            shade.addColorStop(0, berry ? '#ffb68c' : '#ffe584');
+            shade.addColorStop(.38,spec.fruit!);
+            shade.addColorStop(.79, berry ? '#ad1433' : '#d45616');
+            shade.addColorStop(1, '#59200d');
+            ctx.fillStyle = shade;
+            ctx.beginPath(); ctx.arc(0,0,1,0,Math.PI*2); ctx.fill();
+            ctx.restore();
+          };
+          if (berry) {
+            fruit(-1.3,-.6,1.46);
+            fruit(1.35,-1,1.31);
+            fruit(.5,1.4,1.58);
+          } else {
+            ctx.strokeStyle='#59421d';
+            ctx.lineWidth=.85;
+            ctx.beginPath(); ctx.moveTo(-1,-6); ctx.lineTo(0,-3); ctx.stroke();
+            fruit(0,0,3.35);
+            ctx.fillStyle='#779125';
+            ctx.beginPath(); ctx.ellipse(-1.95,-4.5,2.55,.93,-.42,0,2*Math.PI); ctx.fill();
+          }
+          ctx.restore();
+        }
       }
     }
     if (type === 'fern' && state) {
