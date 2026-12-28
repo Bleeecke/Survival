@@ -11,6 +11,7 @@ const sheets = {
   camp: ['palm_shelter','arbeitsplatz','campfire','sleeping_spot','storage_box','water_container','log_cabin','drying_rack','farm_plot'],
 };
 const aliases: Record<string,string> = {
+  wooden_shelter:'log_cabin', bed:'sleeping_spot', smoking_rack:'drying_rack', furnace:'campfire', herb_drying_rack:'drying_rack', snare_trap:'rope',
   turtle_meat:'boar_meat', crab_meat:'boar_meat', dew_water:'water', water_container:'water',
   stone:'granite', improved_axe:'stone_axe', improved_pickaxe:'stone_pickaxe', sharp_flint:'flint',
   hardened_stick:'sticks', smoked_meat:'cooked_boar', dried_fish:'cooked_fish_meal', workbench:'arbeitsplatz',

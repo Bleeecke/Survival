@@ -538,3 +538,11 @@ test('the fourth quick slot accepts legacy three-slot equipment without losing t
   assert.equal(player.getState().useBeltSlot(3),'water');
   assert.equal(player.getState().useBeltSlot(3),null);
 });
+
+test('a harvested tree still blocks building and gives the placement reason',()=>{
+  const {placementProblem,canPlaceBuilding}=require('../src/services/game/BuildingSystem.ts');
+  assert.equal(placementProblem('sleeping_spot',5,4),null);
+  world.getState().world.resources.push({x:5,y:4,type:'exotic_fruit',quantity:0});
+  assert.equal(canPlaceBuilding('sleeping_spot',5,4),false);
+  assert.match(placementProblem('sleeping_spot',5,4),/Pflanze/);
+});

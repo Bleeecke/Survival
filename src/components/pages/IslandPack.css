@@ -74,7 +74,10 @@
 @keyframes glint{0%,100%{opacity:.08}55%{opacity:1}}
 .loot-layer span{position:absolute;display:none;left:50%;top:50%;white-space:nowrap;line-height:1;
   background:linear-gradient(#35230ff2,#100c05ed);border:1px solid #e6bb66;border-radius:5px;
-  padding:5px 10px;box-shadow:0 2px 4px #0009;text-shadow:0 1px 2px black;font:bold 16px/1.1 Georgia}
+  padding:3px 6px;box-shadow:0 2px 4px #0009;text-shadow:0 1px 2px black;font:bold 12px/1.1 Georgia}
 .loot-layer .labelled span{display:block}
-.loot-layer span::after{content:"";position:absolute;bottom:-6px;left:46%;border:5px solid transparent;border-top:6px solid #deb15e;border-bottom:0}
+.loot-layer span::after{content:"";position:absolute;bottom:-4px;left:46%;border:3px solid transparent;border-top:4px solid #deb15e;border-bottom:0}
 .loot-layer button:hover,.loot-layer .chosen{z-index:2;filter:brightness(1.3)}
+
+.loot-layer button.fruit{left:calc(-1 * var(--reach));top:calc(-1 * var(--reach));width:calc(2 * var(--reach));height:calc(2 * var(--reach));background:none;border-radius:50%}
+.loot-layer button.fruit::before{right:30%;top:30%}

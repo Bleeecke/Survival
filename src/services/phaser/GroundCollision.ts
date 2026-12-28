@@ -46,7 +46,7 @@ export class GroundCollision {
         add(x,y,10*scale,8*scale);
       } else if (r.type==='vine' && this.tiles[r.y]?.[r.x]?.type==='dense_jungle') {
         add(x,y,9);
-      } else if (trunks[r.type] && (r.quantity>0 || r.type==='palm_tree' || r.type==='exotic_fruit')) {
+      } else if (trunks[r.type] && (r.quantity>0 || r.type==='palm_tree' || ['exotic_fruit','breadfruit_tree','cacao_tree'].includes(r.type))) {
         add(x,y+3,trunks[r.type]);
       }
     }
@@ -63,7 +63,7 @@ export class GroundCollision {
   // collision solver as walking for each edge of a detour.
   approach(start:Point, tile:Point): Point[] | null {
     const end={x:(tile.x+.5)*size,y:(tile.y+.5)*size};
-    const near=(p:Point)=>Math.hypot(end.x-p.x,end.y-p.y)<=size*.98 &&
+    const near=(p:Point)=>Math.hypot(end.x-p.x,end.y-p.y)<=size &&
       this.tiles[Math.floor(p.y/size)]?.[Math.floor(p.x/size)]?.elevation===this.tiles[tile.y]?.[tile.x]?.elevation;
     if(near(start))return [];
     const reaches=(p:Point,q:Point)=>{

@@ -3,6 +3,9 @@ import { useState } from 'react';
 const CONTROLS = [
   { key: 'WASD',        desc: 'Bewegen' },
   { key: 'Shift + WASD',desc: 'Sprinten (2× Ausdauer)' },
+  { key: 'Klick', desc: 'Zum Fund laufen und aufheben oder Früchte ernten' },
+  { key: 'Alt halten', desc: 'Namen aller Funde anzeigen' },
+  { key: 'B', desc: 'Baupläne und Lager öffnen' },
   { key: 'Leertaste',   desc: 'Ressourcen sammeln (in der Nähe)' },
   { key: 'E',           desc: 'Schlafen / Interagieren' },
   { key: 'F',           desc: 'Arbeitsplatz, Lagerfeuer, Kiste oder Regensammler benutzen' },
@@ -38,7 +41,7 @@ const GUIDE = [
   },
   {
     title: '🥥 Kokosnuss',
-    text: 'Von Palmen ernten (Leertaste, Axt nötig) oder am Strand finden. Mit Axt im Crafting öffnen → 2 Schalen + Kokoswasser.',
+    text: 'Von Palmen ernten (Klick auf Nüsse, Axt nötig) oder am Strand finden. Mit Axt im Crafting öffnen → 2 Schalen + Kokoswasser.',
   },
   {
     title: '🌧️ Regen',

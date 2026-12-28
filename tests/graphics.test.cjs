@@ -694,3 +694,21 @@ test('canopy checks leaf pixels, fades for 250 ms and restores the original text
   assert.equal(tree.texture,source);
   assert.ok(removed);
 });
+
+test('one nearby find is labelled, empty plants and ordinary trees stay quiet',()=>{
+  const {closestLabel,clickableResource}=require('../src/services/phaser/IslandLoot.ts');
+  for(const type of ['berry_bush','exotic_fruit','cacao_tree','breadfruit_tree','palm_tree']){
+    assert.ok(clickableResource({type,quantity:1}));
+    assert.equal(clickableResource({type,quantity:0}),false);
+  }
+  assert.equal(clickableResource({type:'wood',quantity:1}),false);
+  const items=[1.4,1,0].map((x,i)=>({x,y:0,id:String(i),quantity:i===2?0:1}));
+  assert.equal(closestLabel(items,0,0),'1');
+  assert.equal(closestLabel(items,6,0),'');
+});
+test('click harvest can stop beside a solid fruit tree',()=>{
+  const tree={x:4,y:4,type:'exotic_fruit',quantity:2};
+  const {collision}=testGround([tree]);
+  const path=collision.approach({x:48,y:144},tree);
+  assert.deepEqual(path.at(-1),{x:112,y:144});
+});

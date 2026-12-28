@@ -1,5 +1,5 @@
 import { Canopy } from './Canopy';
-import { IslandLoot, looseItem, lootName, type Find } from './IslandLoot';
+import { IslandLoot, clickableResource, looseItem, lootName, type Find } from './IslandLoot';
 import { itemCondition } from '../game/inventory';
 import { GroundCollision } from './GroundCollision';
 import type { WorldState } from '../../types/world';
@@ -22,7 +22,7 @@ import { drawResourceArt } from './ResourceArt';
 import { drawTreeArt } from './TreeArt';
 import { advancePlayerMotion, drawPlayerArt, STILL_PLAYER } from './PlayerArt';
 import { drawTerrain, drawTerrainEdges, artHash } from './TerrainArt';
-import { canPlaceBuilding } from '../game/BuildingSystem';
+import { canPlaceBuilding, placementProblem } from '../game/BuildingSystem';
 import { useCraftingStore } from '../../store/craftingStore';
 import Phaser from 'phaser';
 import { GameLoop } from '../game/GameLoop';
@@ -44,7 +44,7 @@ import { DISEASE_DRAIN, COLD_EXPOSURE_THRESHOLD, FEVER_FROM_COLD_CHANCE,
 import { getAmbientTemp } from '../../utils/weather';
 
 const TS = WORLD_CONFIG.tileSize; // 32px
-const persistentArt = new Set(['berry_bush', 'exotic_fruit', 'palm_tree', 'stone', 'iron_ore', 'obsidian', 'granite']);
+const persistentArt = new Set(['breadfruit_tree', 'cacao_tree', 'berry_bush', 'exotic_fruit', 'palm_tree', 'stone', 'iron_ore', 'obsidian', 'granite']);
 const SIGHT_DAY = 12;
 const SIGHT_NIGHT = 2;
 const CAMPFIRE_SIGHT = 5; // extra tiles lit around a campfire at night
@@ -77,6 +77,7 @@ export class GameManager {
   private shipwreckGraphics: Phaser.GameObjects.Graphics | null = null;
   private microsleepOverlay: Phaser.GameObjects.Rectangle | null = null;
   private awakeningPose = 0; // 0=lying, 1=standing
+  private preview?: {key:string; art:Phaser.GameObjects.Graphics};
   private placementGraphics: Phaser.GameObjects.Graphics | null = null;
   private constructionGraphics: Phaser.GameObjects.Graphics | null = null;
   private constructionArtKey = "";
@@ -2446,6 +2447,7 @@ export class GameManager {
       return; // no movement/interaction while placing
     }
     if (this.placementGraphics) this.placementGraphics.clear();
+    if (this.preview) { this.preview.art.destroy(); this.preview=undefined; }
 
     this.updateAwakening(Math.min(rawDelta, 350));
     const awakening = useGameStore.getState().isAwakening;
@@ -2514,7 +2516,7 @@ export class GameManager {
       const sight = this.getSightRadius(elapsed);
       if (tick || state.isAwakening && !awakening) this.markExplored(x, y, sight);
       this.updateFog(x, y, sight);
-      const finds = awakening ? [] : [...this.visibleResources.filter(looseItem), ...(world?.droppedItems ?? [])];
+      const finds = awakening ? [] : [...this.visibleResources.filter(clickableResource), ...(world?.droppedItems ?? [])];
       this.loot.update(this.scene.cameras.main,finds,this.playerPx/TS,this.playerPy/TS,sight,this.approach?.find.id ?? '');
     }
   }
@@ -3387,7 +3389,7 @@ export class GameManager {
 
     const tx = this.placementTileX;
     const ty = this.placementTileY;
-    if (tx < 0 || ty < 0) return;
+    if (tx < 0 || ty < 0) { this.preview?.art.destroy(); this.preview=undefined; return; }
 
     const w  = this.getStructureWidth(recipeId);
     const px = tx * TS;
@@ -3399,42 +3401,30 @@ export class GameManager {
       g.lineStyle(1, 0x82aab8, 0.9);
       g.strokeRect(px, py, buildWidth(upgrade) * TS, TS);
     }
-    // Fill
-    g.fillStyle(valid ? 0x44ff44 : 0xff4444, 0.25);
-    g.fillRect(px, py, w * TS, TS);
-    // Border
-    g.lineStyle(2, valid ? 0x44ff44 : 0xff4444, 0.9);
-    g.strokeRect(px, py, w * TS, TS);
-
-    // Ghost structure silhouette
-    if (valid) {
-      const cx = px + (w * TS) / 2;
-      const base = py + TS - 4;
-      g.fillStyle(0xffffff, 0.25);
-      if (recipeId === 'palm_shelter') {
-        g.fillRect(px + 4, py + 4, w * TS - 8, TS - 8);
-      } else if (recipeId === 'water_container') {
-        // Kokosschale Silhouette
-        g.fillStyle(0x5c3a1a, 0.5);
-        g.fillEllipse(cx, base - 4, 20, 10);
-        g.fillStyle(0x3a7a2a, 0.5);
-        g.fillEllipse(cx - 6, base - 10, 10, 4);
-        g.fillEllipse(cx + 5, base - 11, 9, 4);
-      } else {
-        g.fillRect(cx - 14, base - 18, 28, 18);
-      }
+    const tint=valid ? 0xafe583 : 0xff755a;
+    g.fillStyle(tint,.21).fillRoundedRect(px,py,w*TS,TS,4);
+    g.lineStyle(1.5,tint,.95).strokeRoundedRect(px,py,w*TS,TS,4);
+    const key=[recipeId,tx,ty,valid].join('/');
+    if(this.preview?.key===key)return;
+    this.preview?.art.destroy();
+    const art=g.scene.add.graphics().setDepth(g.depth-1);
+    if(!paintStructure(art,recipeId,px+w*TS/2,py+TS,true)){
+      this.drawStructure(art,recipeId,tx,ty,0,w);
+      art.setAlpha(.57);
     }
-
-    // Label: "Esc = Abbrechen"
-    // (shown via React overlay — see PlacementOverlay component)
+    this.preview={key,art};
   }
 
   private confirmPlacement(recipeId: string, tx: number, ty: number) {
-    if (!this.isValidPlacement(recipeId, tx, ty)) return;
+    const issue=placementProblem(recipeId,tx,ty,useGameStore.getState().placementMode?.sourceId);
+    if(issue){
+      this.spawnFloatingText(issue,tx,ty);return;
+    }
 
     const pm = useGameStore.getState().placementMode;
     const reason = planConstruction(recipeId, tx, ty, pm?.sourceId, !!pm?.sourceId);
     useCraftingStore.setState({ message: reason ?? '' });
+    if(reason)this.spawnFloatingText(reason,tx,ty);
     if (!reason) {
       const site = useWorldStore.getState().world?.constructionSites?.at(-1);
       useGameStore.setState({ constructionSelected: site?.id ?? null });
@@ -3554,7 +3544,7 @@ export class GameManager {
     if(this.approach){
       const {find,points}=this.approach;
       const x=this.playerPx+TS/2, y=this.playerPy+TS/2;
-      if(Math.hypot(x/TS-find.x-.5,y/TS-find.y-.5)<=.98 &&
+      if(Math.hypot(x/TS-find.x-.5,y/TS-find.y-.5)<=1 &&
           worldState.world?.tileMap[player.y][player.x].elevation===worldState.world?.tileMap[find.y][find.x].elevation){
         this.approach=undefined;
         this.isMoving=false;
@@ -3950,7 +3940,7 @@ export class GameManager {
     gameState.openGatherMenu(nearby);
   }
 
-  private executeGather(resource: any, player: any, addToInventory: any, worldState: any, action: string | null = null) {
+  private executeGather(resource: any, player: any, addToInventory: any, worldState: any, action: string | null = null, collectStack=false) {
 
     // Always read fresh player state so equipment changes are reflected immediately
     const freshPlayer = usePlayerStore.getState().player;
@@ -4014,9 +4004,9 @@ export class GameManager {
 
     const currentStamina = usePlayerStore.getState().player.stats.stamina ?? 0;
     if (!cost) return;
-    const count = action==='pickup' ? Math.min(resource.quantity,Math.floor(currentStamina/cost.stamina)) : 1;
+    const count = collectStack ? Math.min(resource.quantity,Math.floor(currentStamina/cost.stamina)) : 1;
     if (currentStamina < cost.stamina) {
-      if(action==='pickup')this.spawnFloatingText('Zu erschöpft',player.x,player.y);
+      if(collectStack)this.spawnFloatingText('Zu erschöpft',player.x,player.y);
       return;
     }
 
@@ -4234,7 +4224,7 @@ export class GameManager {
             ? `+${amount} Äste 🌿`
             : `+${amount} ${lootName(giveType)}`;
       this.spawnFloatingText(label, player.x, player.y);
-    } else if(action==='pickup') this.spawnFloatingText('Rucksack voll',player.x,player.y);
+    } else if(collectStack) this.spawnFloatingText('Rucksack voll',player.x,player.y);
   }
 
   // ── Interact with structure (E key) ──────────────────────────────
@@ -4422,7 +4412,15 @@ export class GameManager {
        world.tileMap[player.y][player.x].elevation!==world.tileMap[find.y][find.x].elevation) return;
     if ('type' in find){
       const res=world.resources.find(r=>r.id===find.id);
-      if(res && looseItem(res))this.executeGather(res,player,addToInventory,store,'pickup');
+      if(!res || !clickableResource(res))return;
+      if(res.type==='palm_tree'){
+        const axes=['stone_axe','improved_axe','iron_axe'];
+        const {leftHand,rightHand}=player.equipment;
+        if(![leftHand,rightHand,...player.inventory.items].some(i=>i && axes.includes(i.resourceId))){
+          this.spawnFloatingText('Axt für Kokosnüsse benötigt',player.x,player.y);return;
+        }
+      }
+      this.executeGather(res,player,addToInventory,store,res.type==='palm_tree'?'coconut':'pickup',true);
     } else {
       const drop=world.droppedItems.find(d=>d.id===find.id);
       if(!drop)return;
@@ -4447,7 +4445,7 @@ export class GameManager {
     const ty = Math.floor(wy / TS);
 
     const res = this.visibleResources.find(r => r.x === tx && r.y === ty && r.quantity > 0 && r.type !== 'grass_tuft') ?? null;
-    useGameStore.getState().setHoveredResource(res && looseItem(res) ? null : res);
+    useGameStore.getState().setHoveredResource(res && clickableResource(res) ? null : res);
   }
 
   // ── Floating text popup ───────────────────────────────────────────

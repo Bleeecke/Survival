@@ -74,7 +74,10 @@ export default function MainMenu() {
             player.equip('belt0','water');
             for (const id of ['rope','coconut','food','shells']) player.addToInventory(id,id==='coconut'?1:3);
           }
-          if (harvest) usePlayerStore.getState().addToInventory('stone_axe', 1);
+          if (harvest) {
+            usePlayerStore.getState().addToInventory('stone_axe', 1);
+            usePlayerStore.getState().addToInventory('palm_leaf', 1); // Enough for a sleeping spot in the harvest demo.
+          }
           // Existing camp knowledge is loaded silently like a restored island.
           useJournalStore.setState({ discoveryProgress: null });
         }

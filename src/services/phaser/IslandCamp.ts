@@ -12,7 +12,7 @@ const camp: Record<string, [number, number, number, number, number, number]> = {
   farm_plot: [843, 912, 407, 304, 39, 0],
 };
 
-export function paintStructure(g: Phaser.GameObjects.Graphics, type: string, cx: number, base: number) {
+export function paintStructure(g: Phaser.GameObjects.Graphics, type: string, cx: number, base: number, preview=false) {
   if (!Object.hasOwn(camp, type) || !g.scene.textures.exists('island-camp')) return false;
   const [x,y,w,h,width,offset] = camp[type];
   const sheet = g.scene.textures.get('island-camp');
@@ -24,6 +24,7 @@ export function paintStructure(g: Phaser.GameObjects.Graphics, type: string, cx:
   }
   const image = g.scene.add.image(cx, bottom, sheet, type)
     .setOrigin(.5, 1).setScale(width/w).setDepth(g.depth + .1);
+  if(preview)image.setAlpha(.6);
   g.once('destroy', () => image.destroy());
   return true;
 }
