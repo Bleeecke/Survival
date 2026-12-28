@@ -7,8 +7,8 @@ import { DiseasePanel } from '../game/GameHUD';
 import InventoryPanel from '../game/InventoryPanel';
 import CraftingModal from '../game/CraftingModal';
 import TechbaumModal from '../game/TechbaumModal';
-import BuildBar from '../game/BuildMenu';
-import ConstructionPanel from '../game/ConstructionPanel';
+import BuildMenu from '../game/BuildMenu';
+import {getBuildDefinition} from '../../data/buildDefinitions';
 import CampfireModal from '../game/CampfireModal';
 import PalmShelterModal from '../game/PalmShelterModal';
 import SleepModal from '../game/SleepModal';
@@ -38,6 +38,21 @@ export default function GameScreen() {
   const [building, setBuilding] = useState(false);
   const [details, setDetails] = useState(false);
   const selected = useGameStore(s => s.constructionSelected);
+  const bookOpen=building || !!selected;
+  const closeBook=useCallback(()=>{
+    setBuilding(false);
+    useGameStore.setState({constructionSelected:null});
+  },[]);
+  const togglePack=useCallback(()=>{
+    if(useGameStore.getState().placementMode)return;
+    closeBook();
+    setInventory(v=>bookOpen || !v);
+  },[bookOpen,closeBook]);
+  const toggleBook=useCallback(()=>{
+    if(useGameStore.getState().placementMode)return;
+    if(bookOpen)closeBook();
+    else {setInventory(false);setBuilding(true);}
+  },[bookOpen,closeBook]);
   const stats = usePlayerStore(s => s.player.stats);
   const fatigue         = usePlayerStore(s => s.player.stats.fatigue ?? 0);
   const placementMode   = useGameStore(s => s.placementMode);
@@ -144,7 +159,8 @@ export default function GameScreen() {
       // Avoid key-repeat toggles (notably "C" opening and immediately closing modals)
       if (e.repeat) return;
       if (e.key !== 'Escape' && e.target instanceof HTMLElement && e.target.matches('input,textarea,select')) return;
-      if (e.key.toLowerCase() === 'i' && !isPaused) setInventory(v => !v);
+      if (e.key.toLowerCase() === 'i' && !isPaused) togglePack();
+      if(e.key.toLowerCase()==='b' && !isPaused)toggleBook();
 
       if (e.key === 'Escape') {
         if (useJournalStore.getState().isOpen) { useJournalStore.getState().closeJournal(); return; }
@@ -155,6 +171,7 @@ export default function GameScreen() {
         if (craftingOpen) { setCraftingOpen(false); return; }
         if (useGameStore.getState().techbaumOpen) { setTechbaumOpen(false); return; }
         if (useGameStore.getState().storageBoxId) { closeStorageBox(); return; }
+        if(bookOpen){closeBook();return;}
         setPaused(!useGameStore.getState().isPaused);
       }
       if ((e.key === 't' || e.key === 'T') && !isPaused) {
@@ -165,7 +182,7 @@ export default function GameScreen() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [setPaused, isPaused, craftingOpen, closeGatherMenu, setCraftingOpen, setTechbaumOpen, storageBoxId, closeStorageBox, activateQuickSlot]);
+  }, [setPaused, isPaused, craftingOpen, closeGatherMenu, setCraftingOpen, setTechbaumOpen, storageBoxId, closeStorageBox, activateQuickSlot, bookOpen, closeBook, togglePack, toggleBook]);
 
   return (
     <div className="flex w-full h-screen bg-black relative overflow-hidden">
@@ -208,28 +225,28 @@ export default function GameScreen() {
           <ToastStack />
 
           {/* The dock toggles the detailed panels without covering the world. */}
-          {building && !placementMode && <BuildBar />}
-          {!placementMode && <nav aria-label="Inselaktionen" className="island-dock absolute z-20 left-1/2 -translate-x-1/2" style={{bottom:building ? 84 : 14}}>
+
+          {!placementMode && <nav aria-label="Inselaktionen" className="island-dock absolute z-20 left-1/2 -translate-x-1/2" style={{bottom:14}}>
             {([
-              ['Inventar (I)',0,inventory,()=>setInventory(!inventory)],
+              ['Inventar (I)',0,inventory && !bookOpen,togglePack],
               ['Techbaum (T)',1,techbaumOpen,()=>setTechbaumOpen(true)],
-              ['Bauen',3,building,()=>setBuilding(!building)],
+              ['Bauen',3,bookOpen,toggleBook],
               ['Spielmenü (Esc)',4,isPaused,()=>setPaused(true)],
             ] as const).map(([label,index,active,action]) => (
               <Fragment key={label}>
                 {index===3 && <QuickSlots useSlot={activateQuickSlot}/>}
-                <button title={label} aria-label={label} onClick={action} aria-pressed={active} className="socket">
+                <button title={index===3?'Bauen (B)':label} aria-label={label} onClick={action} aria-pressed={active} className="socket">
                   {index===3 ? <ResourceIcon id="shelter" size={60}/> : <span style={{backgroundImage:'url(./island/dock.webp)',backgroundSize:'300% 300%',backgroundPosition:(index%3*50)+'% '+Math.floor(index/3)*50+'%'}} />}
                 </button>
               </Fragment>
             ))}
           </nav>}
-          {(building || selected) && <ConstructionPanel />}
+          {bookOpen && !placementMode && <BuildMenu close={closeBook} keepOpen={()=>setBuilding(true)}/>}
         </div>
       </div>
 
       {/* Right Sidebar */}
-      {inventory && !isAwakening && <aside className="pack-window">
+      {inventory && !bookOpen && !placementMode && !isAwakening && <aside className="pack-window">
         <InventoryPanel close={()=>setInventory(false)}/>
       </aside>}
       {!tutorialSkipped && tutorialStep > 0 && !isAwakening &&
@@ -237,24 +254,12 @@ export default function GameScreen() {
 
       <DiscoveryToast blocked={isAwakening || isPaused || showSleepMenu} />
 
-      {/* Placement mode overlay */}
-      {placementMode && (
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
-          <div className="bg-black/70 border border-green-500/50 rounded-xl px-5 py-3 text-center backdrop-blur-sm">
-              <div className="text-green-400 font-bold text-sm mb-0.5">{placementMode.sourceId ? 'Ziel zum Versetzen wählen' : 'Bauplan platzieren'}</div>
-            <div className="text-slate-300 text-xs">Klicken zum Platzieren &nbsp;·&nbsp; <span className="text-slate-400">Esc = Abbrechen</span></div>
-          </div>
-        </div>
-      )}
-
-      {placementMode && (
-        <button
-          onClick={exitPlacement}
-          className="absolute top-4 left-1/2 -translate-x-1/2 z-20 px-4 py-1.5 bg-red-800/80 hover:bg-red-700 text-white text-xs font-semibold rounded-lg border border-red-600 transition-colors pointer-events-auto"
-        >
-          ✕ Abbrechen
-        </button>
-      )}
+      {placementMode && <div className="build-placement">
+        <ResourceIcon id={placementMode.recipeId} size={48}/>
+        <div><strong>{getBuildDefinition(placementMode.recipeId)?.name} · {placementMode.sourceId?'Versetzen':'Platzieren'}</strong>
+          <p>Auf eine grüne Fläche klicken</p></div>
+        <button onClick={exitPlacement}>Abbrechen · Esc</button>
+      </div>}
 
       {/* Crafting modal (Arbeitsplatz) */}
       {craftingOpen && <CraftingModal onClose={closeCrafting} />}

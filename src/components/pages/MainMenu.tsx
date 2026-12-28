@@ -1,3 +1,4 @@
+import IslandAtlas from './IslandAtlas';
 import ResourceIcon from '../game/ResourceIcon';
 import { createNewGame, saveCurrent } from '../../services/saves/saveManager';
 import { useJournalStore } from '../../store/journalStore';
@@ -34,7 +35,7 @@ export default function MainMenu() {
   const resetTutorial   = useTutorialStore(s => s.resetTutorial);
   const hasSave         = !!useWorldStore(s => s.world);
 
-  const handleNewGame = async (camp = false, hillside = false, harvest = false, pack = false) => {
+  const handleNewGame = async (camp = false, hillside = false, harvest = false, pack = false, tour: string | null = null) => {
     if (creating) return;
     setCreating(true);
     let world;
@@ -42,7 +43,7 @@ export default function MainMenu() {
       const text = islandSeed.trim();
       if (text && !/^\d+$/.test(text)) throw new Error('Bitte einen nichtnegativen ganzzahligen Seed eingeben oder das Feld leer lassen.');
       const seed = text ? Number(text) : Math.floor(Math.random() * 1_000_000);
-      world = camp ? (await import('../../services/phaser/beachCamp')).beachCamp(hillside, harvest) : new WorldGenerator().generate(seed, islandSettings);
+      world = tour!==null ? (await import('../../services/phaser/islandTour')).islandTour(tour) : camp ? (await import('../../services/phaser/beachCamp')).beachCamp(hillside, harvest) : new WorldGenerator().generate(seed, islandSettings);
       setGenerationError('');
     } catch (error) {
       setGenerationError(error instanceof Error ? error.message : 'Die Insel konnte nicht erstellt werden.');
@@ -50,7 +51,7 @@ export default function MainMenu() {
       return;
     }
     try {
-      await createNewGame(hillside ? 'Aufgang' : harvest ? 'Ernte' : pack ? 'Inventar' : camp ? 'Strandlager' : saveName, () => {
+      await createNewGame(tour!==null ? 'Inselreise' : hillside ? 'Aufgang' : harvest ? 'Ernte' : pack ? 'Inventar' : camp ? 'Strandlager' : saveName, () => {
         resetGame();
         useCraftingStore.setState({ job: null, failures: {}, message: '' });
         resetPlayer();
@@ -74,7 +75,10 @@ export default function MainMenu() {
             player.equip('belt0','water');
             for (const id of ['rope','coconut','food','shells']) player.addToInventory(id,id==='coconut'?1:3);
           }
-          if (harvest) usePlayerStore.getState().addToInventory('stone_axe', 1);
+          if (harvest) {
+            usePlayerStore.getState().addToInventory('stone_axe', 1);
+            usePlayerStore.getState().addToInventory('palm_leaf', 1); // Enough for a sleeping spot in the harvest demo.
+          }
           // Existing camp knowledge is loaded silently like a restored island.
           useJournalStore.setState({ discoveryProgress: null });
         }
@@ -89,10 +93,10 @@ export default function MainMenu() {
   const started = useRef(false);
   useEffect(() => {
     const query = new URLSearchParams(location.search);
-    if (started.current || !(query.has('lager') || query.has('hang') || query.has('ernte') || query.has('inventar'))) return;
+    if (started.current || query.get('insel')==='karte' || !(query.has('insel') || query.has('lager') || query.has('hang') || query.has('ernte') || query.has('inventar'))) return;
     started.current = true;
     if(!query.has('inventar')) history.replaceState(null, '', location.pathname);
-    void handleNewGame(true, query.has('hang'), query.has('ernte'), query.has('inventar'));
+    void handleNewGame(true, query.has('hang'), query.has('ernte'), query.has('inventar'), query.get('insel'));
   });
 
   const handleLoadGame = () => {
@@ -100,6 +104,7 @@ export default function MainMenu() {
     setPhase('playing');
   };
 
+  if(new URLSearchParams(location.search).get('insel')==='karte')return <IslandAtlas/>;
   return (
     <div className="island-home">
       <div className="home-panel">

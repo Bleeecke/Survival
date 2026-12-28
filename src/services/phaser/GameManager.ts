@@ -1,5 +1,6 @@
+import { Relief } from './Relief';
 import { Canopy } from './Canopy';
-import { IslandLoot, looseItem, lootName, type Find } from './IslandLoot';
+import { IslandLoot, clickableResource, looseItem, lootName, type Find } from './IslandLoot';
 import { itemCondition } from '../game/inventory';
 import { GroundCollision } from './GroundCollision';
 import type { WorldState } from '../../types/world';
@@ -22,7 +23,7 @@ import { drawResourceArt } from './ResourceArt';
 import { drawTreeArt } from './TreeArt';
 import { advancePlayerMotion, drawPlayerArt, STILL_PLAYER } from './PlayerArt';
 import { drawTerrain, drawTerrainEdges, artHash } from './TerrainArt';
-import { canPlaceBuilding } from '../game/BuildingSystem';
+import { canPlaceBuilding, placementProblem } from '../game/BuildingSystem';
 import { useCraftingStore } from '../../store/craftingStore';
 import Phaser from 'phaser';
 import { GameLoop } from '../game/GameLoop';
@@ -44,7 +45,7 @@ import { DISEASE_DRAIN, COLD_EXPOSURE_THRESHOLD, FEVER_FROM_COLD_CHANCE,
 import { getAmbientTemp } from '../../utils/weather';
 
 const TS = WORLD_CONFIG.tileSize; // 32px
-const persistentArt = new Set(['berry_bush', 'exotic_fruit', 'palm_tree', 'stone', 'iron_ore', 'obsidian', 'granite']);
+const persistentArt = new Set(['breadfruit_tree', 'cacao_tree', 'berry_bush', 'exotic_fruit', 'palm_tree', 'stone', 'iron_ore', 'obsidian', 'granite']);
 const SIGHT_DAY = 12;
 const SIGHT_NIGHT = 2;
 const CAMPFIRE_SIGHT = 5; // extra tiles lit around a campfire at night
@@ -77,6 +78,7 @@ export class GameManager {
   private shipwreckGraphics: Phaser.GameObjects.Graphics | null = null;
   private microsleepOverlay: Phaser.GameObjects.Rectangle | null = null;
   private awakeningPose = 0; // 0=lying, 1=standing
+  private preview?: {key:string; art:Phaser.GameObjects.Graphics};
   private placementGraphics: Phaser.GameObjects.Graphics | null = null;
   private constructionGraphics: Phaser.GameObjects.Graphics | null = null;
   private constructionArtKey = "";
@@ -231,6 +233,12 @@ export class GameManager {
 
   // Footstep audio
   private surf = new Surf();
+  private relief!:Relief;
+  private cameraLift=0;
+  private tileLift(x:number,y:number){return this.relief.tile(x,y)}
+  private raised<T extends {px:number;py:number}>(actor:T){
+    return {...actor,py:this.relief.project(actor.px,actor.py)};
+  }
   private surfGraphics?: Phaser.GameObjects.Graphics;
   private gullCalls: Howl[] = [];
   private sounds = new IslandAudio();
@@ -281,6 +289,7 @@ export class GameManager {
       physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
       scene: {
         preload(this: Phaser.Scene) {
+          this.load.image('island-wreck', './island/wreck.png');
           this.load.image('island-camp', './island/camp.webp');
           this.load.spritesheet('island-fire', './island/flame.png', { frameWidth:128, frameHeight:192 });
           preloadTerrain(this);
@@ -314,6 +323,7 @@ export class GameManager {
       new Array(WORLD_CONFIG.width).fill(false)
     );
 
+    this.relief=this.surf.surface.relief=new Relief(world.tileMap);
     // Camera setup
     const cam = this.scene.cameras.main;
     cam.setBounds(0, 0, WORLD_CONFIG.width * TS, WORLD_CONFIG.height * TS);
@@ -325,7 +335,8 @@ export class GameManager {
       this.scene?.events.once('postrender', () => aim(ptr));
     });
     cam.setLerp(0.1, 0.1);
-    cam.centerOn(player.x * TS + TS / 2, player.y * TS + TS / 2);
+    this.cameraLift=this.tileLift(player.x,player.y);
+    cam.centerOn(player.x * TS + TS / 2, player.y * TS + TS / 2-this.tileLift(player.x,player.y));
 
     this.tileGraphics = this.scene.add.graphics().setDepth(0);
     this.renderTiles(world);
@@ -397,7 +408,8 @@ export class GameManager {
 
     // Mouse move: track world position for placement preview + weapon aim
     const aim = (ptr: Phaser.Input.Pointer) => {
-      const {x: wx, y: wy} = this.scene!.cameras.main.getWorldPoint(ptr.x, ptr.y);
+      const {x: wx, y} = this.scene!.cameras.main.getWorldPoint(ptr.x, ptr.y);
+      const wy=this.relief.ground(wx,y);
       this.mouseWorldX    = wx;
       this.mouseWorldY    = wy;
       this.placementTileX = Math.floor(wx / TS);
@@ -550,7 +562,7 @@ export class GameManager {
       }
     }
     if (!textured) this.renderTileBlendingViewport(g, world, tx0, ty0, tx1, ty1);
-    drawTrails(g, this.trails, tx0, ty0, tx1, ty1, TS);
+    drawTrails(g, this.trails, tx0, ty0, tx1, ty1, TS,this.relief);
     if (!textured) this.renderCliffFaces(g, world, tx0, ty0, tx1, ty1);
 
     this.lastTileViewTx = Math.floor(cam.worldView.x / TS);
@@ -585,7 +597,7 @@ export class GameManager {
     const art = floraTexture(this.scene, res.type, seed, res.type === 'fern' ? 0 : res.quantity, res.maxQuantity);
     const depthTy = res.y;
     if (art) {
-      const sprite = this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4, art.key)
+      const sprite = this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4-this.tileLift(res.x,res.y), art.key)
         .setOrigin(art.originX, art.originY).setScale(art.scale).setDepth(this.objectDepth(res.x, depthTy));
       this.resourceQuantities.set(res.id, res.quantity);
       this.resourceObjects.set(res.id, sprite);
@@ -594,12 +606,13 @@ export class GameManager {
     const texture = SpriteFactory.texture(this.scene, res.type, seed % 3, res.quantity);
     const layout = SpriteFactory.layout(res.type);
     const g = texture
-      ? this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4, texture).setOrigin(0.5, layout.base / layout.height)
+      ? this.scene.add.image(res.x * TS + TS / 2, res.y * TS + TS - 4-this.tileLift(res.x,res.y), texture).setOrigin(0.5, layout.base / layout.height)
       : this.scene.add.graphics();
     // Keep small ground resources proportional; inventory SVGs retain their full size.
     if (texture && (res.type === 'flint' || res.type === 'coconut')) g.setScale(0.7);
     g.setDepth(this.objectDepth(res.x, depthTy));
     if (g instanceof Phaser.GameObjects.Graphics) {
+      g.setY(-this.tileLift(res.x,res.y));
       this.drawResource(g, res.type, res.x, res.y, res.quantity, res.maxQuantity);
     }
     this.resourceQuantities.set(res.id, res.quantity);
@@ -612,7 +625,8 @@ export class GameManager {
     // A leaf bed lies on the terrain, below characters on every adjacent row.
     g.setDepth(s.type === 'sleeping_spot' ? 1.5 : this.objectDepth(s.x, s.y));
     const width = s.width ?? (s.type === 'palm_shelter' ? 2 : 1);
-    if (!paintStructure(g, s.type, (s.x + width/2)*TS, (s.y+1)*TS)) {
+    if (!paintStructure(g, s.type, (s.x + width/2)*TS, (s.y+1)*TS-this.tileLift(s.x,s.y))) {
+      g.setY(-this.tileLift(s.x,s.y));
       this.drawStructure(g, s.type, s.x, s.y, s.fuel, s.width);
     }
     g.setData('buildType', s.type);
@@ -653,7 +667,7 @@ export class GameManager {
 
       const art = floraTexture(this.scene, 'vine_tree', seed, 1, 1);
       const g = art
-        ? this.scene.add.image(tx * TS + TS / 2, ty * TS + TS - 2, art.key).setOrigin(art.originX, art.originY).setScale(art.scale)
+        ? this.scene.add.image(tx * TS + TS / 2, ty * TS + TS - 2-this.tileLift(tx,ty), art.key).setOrigin(art.originX, art.originY).setScale(art.scale)
         : this.scene.add.graphics();
       g.setDepth(this.objectDepth(tx, ty) + 1);
       this.drawJungleCanopyTree(g, tx, ty, seed, false);
@@ -672,7 +686,7 @@ export class GameManager {
     g.clear();
     for (const meta of this.jungleCanopyMeta.values()) {
       const cx = meta.tx * TS + TS / 2;
-      const cy = meta.ty * TS + TS / 2;
+      const cy = meta.ty * TS + TS / 2-this.tileLift(meta.tx,meta.ty);
       // Large shadow ellipse spanning ~2.5 tiles radius
       g.fillStyle(0x000000, 0.28);
       g.fillEllipse(cx, cy - TS * 0.5, TS * 4.5, TS * 2.8);
@@ -786,6 +800,7 @@ export class GameManager {
         // Redraw when fuel changes so water level updates visually
         const g = this.structureObjects.get(s.id)!;
         g.clear();
+        g.setY(-this.tileLift(s.x,s.y));
         this.drawStructure(g, s.type, s.x, s.y, s.fuel, s.width);
       }
     }
@@ -810,10 +825,10 @@ export class GameManager {
     g.setDepth(drop.y * 1000 + 1);
     const art=floraTexture(this.scene,drop.resourceId,artHash(drop.x,drop.y),1,1);
     if(art && looseItem({...drop,type:drop.resourceId})){
-      const icon=this.scene.add.image((drop.x+.5)*TS,(drop.y+1)*TS-4,art.key)
+      const icon=this.scene.add.image((drop.x+.5)*TS,(drop.y+1)*TS-4-this.tileLift(drop.x,drop.y),art.key)
         .setOrigin(art.originX,art.originY).setScale(art.scale).setDepth(g.depth);
       g.once('destroy',()=>icon.destroy());
-    } else this.drawDroppedItem(g, drop.resourceId, drop.x, drop.y);
+    } else this.drawDroppedItem(g.setY(-this.tileLift(drop.x,drop.y)), drop.resourceId, drop.x, drop.y);
 
     this.droppedItemObjects.set(drop.id, g);
   }
@@ -867,7 +882,7 @@ export class GameManager {
   private drawResource(g: Phaser.GameObjects.Graphics, type: string, tx: number, ty: number, quantity = 0, maxQuantity = 0) {
     const cx = tx * TS + TS / 2;
     // base = ground anchor at bottom of tile
-    const base = ty * TS + TS - 4;
+    const base = ty * TS + TS - 4 - (type==='grass_tuft'?this.tileLift(tx,ty):0);
     if (drawResourceArt(g, type, cx, base, artHash(tx, ty) % 3, quantity)) return;
 
     // Deterministic per-tile size variation for trees (1.2 – 2.1)
@@ -1876,7 +1891,7 @@ export class GameManager {
 
     const { direction } = usePlayerStore.getState().player;
     const cx = this.playerPx + TS / 2;
-    const cy = this.playerPy + TS / 2;
+    const cy = this.relief.project(cx,this.playerPy + TS / 2);
     const waking = useGameStore.getState().isAwakening && this.awakeningPose < 1;
     const { job, message } = useCraftingStore.getState();
     const siteId = job?.building?.siteId;
@@ -1901,7 +1916,9 @@ export class GameManager {
       rise: waking ? this.awakeningPose : 1,
     };
     if (!drawCastaway(g, cx, cy, pose)) drawPlayerArt(g, cx, cy, pose);
-    this.scene.cameras.main.centerOn(cx, cy);
+    const floorY=this.playerPy+TS/2;
+    this.cameraLift+=(floorY-cy-this.cameraLift)*(1-Math.exp(-delta/145));
+    this.scene.cameras.main.centerOn(cx,floorY-this.cameraLift);
   }
 
   // ── Shipwreck rendering ───────────────────────────────────────────
@@ -1914,6 +1931,14 @@ export class GameManager {
       const cy = piece.y * TS + TS / 2;
       const s = piece.scale;
       const r = piece.rotation;
+
+      if(world.generation?.version===3 && piece.type==='hull' && g.scene.textures.exists('island-wreck')){
+        g.fillStyle(0x062326,.31).fillEllipse(cx+3,cy+4,94,24);
+        g.fillStyle(0x0b3636,.38).fillEllipse(cx,cy+1,82,17);
+        const wreck=g.scene.add.image(cx,cy,'island-wreck').setOrigin(.5,.76).setDisplaySize(116,57).setDepth(g.depth+.1);
+        g.once('destroy',()=>wreck.destroy());
+        continue;
+      }
 
       // Rotate helper
       const rotPt = (lx: number, ly: number): [number, number] => {
@@ -2054,10 +2079,12 @@ export class GameManager {
     if (!g || !this.scene) return;
 
     const cam = this.scene.cameras.main;
+    const lift=this.relief.lift(this.playerPx+TS/2,this.playerPy+TS/2);
+    g.setY(-lift);
     const tx0 = Math.max(0, Math.floor(cam.worldView.x / TS) - 1);
-    const ty0 = Math.max(0, Math.floor(cam.worldView.y / TS) - 1);
+    const ty0 = Math.max(0, Math.floor((cam.worldView.y+lift) / TS) - 1);
     const tx1 = Math.min(WORLD_CONFIG.width - 1, Math.ceil((cam.worldView.x + cam.worldView.width) / TS) + 1);
-    const ty1 = Math.min(WORLD_CONFIG.height - 1, Math.ceil((cam.worldView.y + cam.worldView.height) / TS) + 1);
+    const ty1 = Math.min(WORLD_CONFIG.height - 1, Math.ceil((cam.worldView.y + cam.worldView.height+lift) / TS) + 1);
 
     const r2 = sightRadius * sightRadius;
     const cfR2 = CAMPFIRE_SIGHT * CAMPFIRE_SIGHT;
@@ -2165,7 +2192,7 @@ export class GameManager {
       for (const cf of campfires) {
         if ((cf.fuel ?? 0) <= 0 || !this.isInViewport(cf.x * TS, cf.y * TS, 6 * TS)) continue;
         const cx = cf.x * TS + TS / 2;
-        const cy = cf.y * TS + TS / 2;
+        const cy = cf.y * TS + TS / 2-this.tileLift(cf.x,cf.y);
         wg.fillStyle(0xff6600, 0.055); wg.fillEllipse(cx, cy, R * 2,   R * 1.30);
         wg.fillStyle(0xff8800, 0.075); wg.fillEllipse(cx, cy, R * 1.3, R * 0.85);
         wg.fillStyle(0xffaa00, 0.100); wg.fillEllipse(cx, cy, R * 0.7, R * 0.45);
@@ -2179,7 +2206,7 @@ export class GameManager {
 
     for (const cf of campfires) {
       const wx = cf.x * TS + TS / 2;
-      const wy = cf.y * TS + TS - 10;
+      const wy = cf.y * TS + TS - 10-this.tileLift(cf.x,cf.y);
 
       // Cull off-screen
       const sx = wx - cam.scrollX;
@@ -2371,6 +2398,7 @@ export class GameManager {
   private isInViewport(px: number, py: number, margin = 3 * TS): boolean {
     if (!this.scene) return false;
     const v = this.scene.cameras.main.worldView;
+    py=this.relief.project(px,py);
     return px > v.x - margin && px < v.right + margin &&
            py > v.y - margin && py < v.bottom + margin;
   }
@@ -2382,7 +2410,7 @@ export class GameManager {
     const hour = (useGameStore.getState().elapsedTime % DAY_DURATION_MS) / DAY_DURATION_MS * 24;
     this.canopy.clean();
     const revealPlayer = (sprite:Phaser.GameObjects.Image) =>
-      this.canopy.reveal(sprite,this.playerPx+TS/2,this.playerPy+TS/2,delta);
+      this.canopy.reveal(sprite,this.playerPx+TS/2,this.relief.project(this.playerPx+TS/2,this.playerPy+TS/2),delta);
     // Graphics replay their geometry even offscreen; include overhanging crowns and shadows.
     const margin = 8 * TS;
     const v = this.scene.cameras.main.worldView;
@@ -2446,6 +2474,7 @@ export class GameManager {
       return; // no movement/interaction while placing
     }
     if (this.placementGraphics) this.placementGraphics.clear();
+    if (this.preview) { this.preview.art.destroy(); this.preview=undefined; }
 
     this.updateAwakening(Math.min(rawDelta, 350));
     const awakening = useGameStore.getState().isAwakening;
@@ -2514,8 +2543,8 @@ export class GameManager {
       const sight = this.getSightRadius(elapsed);
       if (tick || state.isAwakening && !awakening) this.markExplored(x, y, sight);
       this.updateFog(x, y, sight);
-      const finds = awakening ? [] : [...this.visibleResources.filter(looseItem), ...(world?.droppedItems ?? [])];
-      this.loot.update(this.scene.cameras.main,finds,this.playerPx/TS,this.playerPy/TS,sight,this.approach?.find.id ?? '');
+      const finds = awakening ? [] : [...this.visibleResources.filter(clickableResource), ...(world?.droppedItems ?? [])];
+      this.loot.update(this.scene.cameras.main,finds,this.playerPx/TS,this.playerPy/TS,sight,this.approach?.find.id ?? '',this.relief);
     }
   }
 
@@ -2930,7 +2959,7 @@ export class GameManager {
             boar.state = 'dead';
             boar.deadAt = Date.now();
             boar.g.clear();
-            if (drawWildBoar(boar)) continue;
+            if (drawWildBoar(this.raised(boar))) continue;
             const g = boar.g;
             g.fillStyle(0x000000, 0.25); g.fillEllipse(boar.px, boar.py + 10, 36, 8);
             g.fillStyle(0x5a2008);       g.fillEllipse(boar.px, boar.py + 4, 34, 14);
@@ -2947,9 +2976,9 @@ export class GameManager {
 
     // shaft base offset
     const baseX = playerCx - cos * 4;
-    const baseY = playerCy - sin * 4;
+    const baseY = this.relief.project(playerCx,playerCy) - sin * 4;
     const headX  = playerCx + cos * ext;
-    const headY  = playerCy + sin * ext;
+    const headY  = this.relief.project(headX,playerCy + sin * ext);
 
     // Shaft
     g.lineStyle(3, 0xc8a46e);
@@ -3040,7 +3069,7 @@ export class GameManager {
   private drawTurtle(turtle: typeof this.turtles[0]) {
     const g = turtle.g;
     g.clear();
-    if (drawBeachAnimal(turtle, 'turtle')) return;
+    if (drawBeachAnimal(this.raised(turtle), 'turtle')) return;
     const x = 0, y = 0;
     const hiding = turtle.state === 'hiding';
 
@@ -3085,7 +3114,7 @@ export class GameManager {
       g.fillCircle(x + flip * 15, y - 3, 1.5);
     }
 
-    g.setPosition(turtle.px, turtle.py);
+    g.setPosition(turtle.px, this.relief.project(turtle.px,turtle.py));
   }
 
   private updateTurtles(delta: number) {
@@ -3201,7 +3230,7 @@ export class GameManager {
   private drawCrab(crab: typeof this.crabs[0]) {
     const g = crab.g;
     g.clear();
-    if (drawBeachAnimal(crab, 'crab')) return;
+    if (drawBeachAnimal(this.raised(crab), 'crab')) return;
     const x = 0, y = 0;
     const flip = crab.facingLeft ? -1 : 1;
 
@@ -3239,7 +3268,7 @@ export class GameManager {
       g.lineTo(lx - flip * 2, y - 7); g.strokePath();
     }
 
-    g.setPosition(crab.px, crab.py);
+    g.setPosition(crab.px, this.relief.project(crab.px,crab.py));
   }
 
   private updateCrabs(delta: number) {
@@ -3369,14 +3398,14 @@ export class GameManager {
     this.constructionArtKey = key;
     g.clear(); g.setDepth(2); g.setVisible(true);
     for (const r of reservations) {
-      g.lineStyle(1, 0x82aab8, 0.8); g.strokeRect(r.x * TS, r.y * TS, r.width * TS, TS);
+      g.lineStyle(1, 0x82aab8, 0.8); g.strokeRect(r.x * TS, r.y * TS-this.tileLift(r.x,r.y), r.width * TS, TS);
     }
     for (const site of visible) {
-      drawConstruction(g, site.x * TS, site.y * TS, site.width * TS, TS, site.phase === 'build' ? site.completed / site.work : 0, !site.supplied, site.target);
+      drawConstruction(g, site.x * TS, site.y * TS-this.tileLift(site.x,site.y), site.width * TS, TS, site.phase === 'build' ? site.completed / site.work : 0, !site.supplied, site.target);
     }
     for (const site of sites) if (site.cargo && site.phase !== 'build' && this.isInViewport(site.cargoX! * TS, site.cargoY! * TS)) {
-      g.fillStyle(0xa58a58); g.fillRoundedRect(site.cargoX! * TS + 5, site.cargoY! * TS + 10, 22, 16, 3);
-      g.lineStyle(2, 0x514934); g.lineBetween(site.cargoX! * TS + 16, site.cargoY! * TS + 10, site.cargoX! * TS + 16, site.cargoY! * TS + 26);
+      g.fillStyle(0xa58a58); g.fillRoundedRect(site.cargoX! * TS + 5, site.cargoY! * TS-this.tileLift(site.cargoX!,site.cargoY!) + 10, 22, 16, 3);
+      g.lineStyle(2, 0x514934); g.lineBetween(site.cargoX! * TS + 16, site.cargoY! * TS-this.tileLift(site.cargoX!,site.cargoY!) + 10, site.cargoX! * TS + 16, site.cargoY! * TS-this.tileLift(site.cargoX!,site.cargoY!) + 26);
     }
   }
 
@@ -3387,11 +3416,11 @@ export class GameManager {
 
     const tx = this.placementTileX;
     const ty = this.placementTileY;
-    if (tx < 0 || ty < 0) return;
+    if (tx < 0 || ty < 0) { this.preview?.art.destroy(); this.preview=undefined; return; }
 
     const w  = this.getStructureWidth(recipeId);
     const px = tx * TS;
-    const py = ty * TS;
+    const py = ty * TS-this.tileLift(tx,ty);
     const valid = this.isValidPlacement(recipeId, tx, ty);
 
     const upgrade = expansionTarget(recipeId);
@@ -3399,42 +3428,30 @@ export class GameManager {
       g.lineStyle(1, 0x82aab8, 0.9);
       g.strokeRect(px, py, buildWidth(upgrade) * TS, TS);
     }
-    // Fill
-    g.fillStyle(valid ? 0x44ff44 : 0xff4444, 0.25);
-    g.fillRect(px, py, w * TS, TS);
-    // Border
-    g.lineStyle(2, valid ? 0x44ff44 : 0xff4444, 0.9);
-    g.strokeRect(px, py, w * TS, TS);
-
-    // Ghost structure silhouette
-    if (valid) {
-      const cx = px + (w * TS) / 2;
-      const base = py + TS - 4;
-      g.fillStyle(0xffffff, 0.25);
-      if (recipeId === 'palm_shelter') {
-        g.fillRect(px + 4, py + 4, w * TS - 8, TS - 8);
-      } else if (recipeId === 'water_container') {
-        // Kokosschale Silhouette
-        g.fillStyle(0x5c3a1a, 0.5);
-        g.fillEllipse(cx, base - 4, 20, 10);
-        g.fillStyle(0x3a7a2a, 0.5);
-        g.fillEllipse(cx - 6, base - 10, 10, 4);
-        g.fillEllipse(cx + 5, base - 11, 9, 4);
-      } else {
-        g.fillRect(cx - 14, base - 18, 28, 18);
-      }
+    const tint=valid ? 0xafe583 : 0xff755a;
+    g.fillStyle(tint,.21).fillRoundedRect(px,py,w*TS,TS,4);
+    g.lineStyle(1.5,tint,.95).strokeRoundedRect(px,py,w*TS,TS,4);
+    const key=[recipeId,tx,ty,valid].join('/');
+    if(this.preview?.key===key)return;
+    this.preview?.art.destroy();
+    const art=g.scene.add.graphics().setDepth(g.depth-1);
+    if(!paintStructure(art,recipeId,px+w*TS/2,py+TS,true)){
+      this.drawStructure(art,recipeId,tx,ty,0,w);
+      art.setAlpha(.57).setY(-this.tileLift(tx,ty));
     }
-
-    // Label: "Esc = Abbrechen"
-    // (shown via React overlay — see PlacementOverlay component)
+    this.preview={key,art};
   }
 
   private confirmPlacement(recipeId: string, tx: number, ty: number) {
-    if (!this.isValidPlacement(recipeId, tx, ty)) return;
+    const issue=placementProblem(recipeId,tx,ty,useGameStore.getState().placementMode?.sourceId);
+    if(issue){
+      this.spawnFloatingText(issue,tx,ty);return;
+    }
 
     const pm = useGameStore.getState().placementMode;
     const reason = planConstruction(recipeId, tx, ty, pm?.sourceId, !!pm?.sourceId);
     useCraftingStore.setState({ message: reason ?? '' });
+    if(reason)this.spawnFloatingText(reason,tx,ty);
     if (!reason) {
       const site = useWorldStore.getState().world?.constructionSites?.at(-1);
       useGameStore.setState({ constructionSelected: site?.id ?? null });
@@ -3554,7 +3571,7 @@ export class GameManager {
     if(this.approach){
       const {find,points}=this.approach;
       const x=this.playerPx+TS/2, y=this.playerPy+TS/2;
-      if(Math.hypot(x/TS-find.x-.5,y/TS-find.y-.5)<=.98 &&
+      if(Math.hypot(x/TS-find.x-.5,y/TS-find.y-.5)<=1 &&
           worldState.world?.tileMap[player.y][player.x].elevation===worldState.world?.tileMap[find.y][find.x].elevation){
         this.approach=undefined;
         this.isMoving=false;
@@ -3580,7 +3597,12 @@ export class GameManager {
 
     const previousPx = this.playerPx, previousPy = this.playerPy;
 
-    const step=limit/Math.hypot(vx,vy);
+    // Limit stride by the length along the incline, not just its footprint.
+    const length=Math.hypot(vx,vy);
+    const fx=previousPx+TS/2, fy=previousPy+TS/2;
+    const dz=this.relief.lift(fx+vx*6/length,fy+vy*6/length)-this.relief.lift(fx,fy);
+    const grade=Math.min(1.35,Math.abs(dz)/6);
+    const step=limit/(length*Math.hypot(1,grade));
     vx *= step;
     vy *= step;
 
@@ -3598,11 +3620,11 @@ export class GameManager {
     // A footfall per half-cycle at both walking and sprinting speeds.
     const distMoved = Math.hypot(this.playerPx - previousPx, this.playerPy - previousPy);
     if(this.approach)this.approach.stuck=distMoved<.01?this.approach.stuck+delta:0;
-    this.distanceMoved = distMoved;
+    this.distanceMoved = distMoved*Math.hypot(1,grade);
     this.isMoving = distMoved > 0.01;
     this.isSprinting = this.isMoving && isSprinting;
     const stride = 20 + 6*this.playerMotion.run;
-    this.footstepAccum += distMoved;
+    this.footstepAccum += this.distanceMoved;
     if (this.footstepAccum >= stride) {
       this.footstepAccum %= stride;
       const tile = worldState.getTile(Math.round(this.playerPx / TS), Math.round(this.playerPy / TS));
@@ -3950,7 +3972,7 @@ export class GameManager {
     gameState.openGatherMenu(nearby);
   }
 
-  private executeGather(resource: any, player: any, addToInventory: any, worldState: any, action: string | null = null) {
+  private executeGather(resource: any, player: any, addToInventory: any, worldState: any, action: string | null = null, collectStack=false) {
 
     // Always read fresh player state so equipment changes are reflected immediately
     const freshPlayer = usePlayerStore.getState().player;
@@ -4014,9 +4036,9 @@ export class GameManager {
 
     const currentStamina = usePlayerStore.getState().player.stats.stamina ?? 0;
     if (!cost) return;
-    const count = action==='pickup' ? Math.min(resource.quantity,Math.floor(currentStamina/cost.stamina)) : 1;
+    const count = collectStack ? Math.min(resource.quantity,Math.floor(currentStamina/cost.stamina)) : 1;
     if (currentStamina < cost.stamina) {
-      if(action==='pickup')this.spawnFloatingText('Zu erschöpft',player.x,player.y);
+      if(collectStack)this.spawnFloatingText('Zu erschöpft',player.x,player.y);
       return;
     }
 
@@ -4234,7 +4256,7 @@ export class GameManager {
             ? `+${amount} Äste 🌿`
             : `+${amount} ${lootName(giveType)}`;
       this.spawnFloatingText(label, player.x, player.y);
-    } else if(action==='pickup') this.spawnFloatingText('Rucksack voll',player.x,player.y);
+    } else if(collectStack) this.spawnFloatingText('Rucksack voll',player.x,player.y);
   }
 
   // ── Interact with structure (E key) ──────────────────────────────
@@ -4422,7 +4444,15 @@ export class GameManager {
        world.tileMap[player.y][player.x].elevation!==world.tileMap[find.y][find.x].elevation) return;
     if ('type' in find){
       const res=world.resources.find(r=>r.id===find.id);
-      if(res && looseItem(res))this.executeGather(res,player,addToInventory,store,'pickup');
+      if(!res || !clickableResource(res))return;
+      if(res.type==='palm_tree'){
+        const axes=['stone_axe','improved_axe','iron_axe'];
+        const {leftHand,rightHand}=player.equipment;
+        if(![leftHand,rightHand,...player.inventory.items].some(i=>i && axes.includes(i.resourceId))){
+          this.spawnFloatingText('Axt für Kokosnüsse benötigt',player.x,player.y);return;
+        }
+      }
+      this.executeGather(res,player,addToInventory,store,res.type==='palm_tree'?'coconut':'pickup',true);
     } else {
       const drop=world.droppedItems.find(d=>d.id===find.id);
       if(!drop)return;
@@ -4442,12 +4472,13 @@ export class GameManager {
     const world = useWorldStore.getState().world;
     if (!world) return;
 
-    const {x: wx, y: wy} = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const {x: wx, y} = this.scene.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const wy=this.relief.ground(wx,y);
     const tx = Math.floor(wx / TS);
     const ty = Math.floor(wy / TS);
 
     const res = this.visibleResources.find(r => r.x === tx && r.y === ty && r.quantity > 0 && r.type !== 'grass_tuft') ?? null;
-    useGameStore.getState().setHoveredResource(res && looseItem(res) ? null : res);
+    useGameStore.getState().setHoveredResource(res && clickableResource(res) ? null : res);
   }
 
   // ── Floating text popup ───────────────────────────────────────────
@@ -4455,7 +4486,7 @@ export class GameManager {
   private spawnFloatingText(text: string, tx: number, ty: number, color = '#ffffff') {
     if (!this.scene) return;
     const wx = tx * TS + TS / 2;
-    const wy = ty * TS;
+    const wy = ty * TS-this.tileLift(tx,ty);
     const t = this.scene.add.text(wx, wy, text, {
       fontSize: '12px', color, fontStyle: 'bold',
       stroke: '#000000', strokeThickness: 3,
@@ -4552,7 +4583,7 @@ export class GameManager {
   private drawBoar(boar: typeof this.boars[0]) {
     const g = boar.g;
     g.clear();
-    if (drawWildBoar(boar)) return;
+    if (drawWildBoar(this.raised(boar))) return;
     if (boar.state === 'dead') return;
 
     const x = 0, y = 0;
@@ -4624,7 +4655,7 @@ export class GameManager {
     g.fillStyle(hpPct > 0.5 ? 0x44cc44 : hpPct > 0.25 ? 0xeeaa00 : 0xee2222);
     g.fillRect(x - barW / 2, y - 21, Math.round(barW * hpPct), 3);
 
-    g.setPosition(boar.px, boar.py);
+    g.setPosition(boar.px, this.relief.project(boar.px,boar.py));
   }
 
   private updateBoars(delta: number) {
@@ -4724,7 +4755,7 @@ export class GameManager {
           boar.state = 'dead';
           boar.deadAt = now;
           boar.g.clear();
-          if (drawWildBoar(boar)) continue;
+          if (drawWildBoar(this.raised(boar))) continue;
           const g = boar.g;
           g.fillStyle(0x000000, 0.25);
           g.fillEllipse(boar.px, boar.py + 10, 36, 8);
@@ -4899,7 +4930,7 @@ export class GameManager {
     g.lineStyle(1.5, 0x3d7830, 1);
     g.beginPath(); g.moveTo(f * 3, 2); g.lineTo(f * 6, 7); g.strokePath();
     g.beginPath(); g.moveTo(-f * 2, 2); g.lineTo(-f * 5, 7); g.strokePath();
-    g.setPosition(lz.px, lz.py);
+    g.setPosition(lz.px, this.relief.project(lz.px,lz.py));
   }
 
   private updateLizards(delta: number) {
@@ -4983,7 +5014,7 @@ export class GameManager {
       : 24+(flap?Math.floor(pulse*24)%24:0);
     const heading=rest?0:Math.atan2(p.arcEndY-p.arcStartY-Math.cos(p.arcT*Math.PI)*160,Math.abs(p.arcEndX-p.arcStartX));
     p.g.setDepth(320_200);
-    bird(p.g,p.px,p.py,frame,(p.facingLeft?-1:1)*(heading-.25),48+Math.sin(p.arcT*Math.PI)*100,rest,p.facingLeft);
+    bird(p.g,p.px,this.relief.project(p.px,p.py),frame,(p.facingLeft?-1:1)*(heading-.25),48+Math.sin(p.arcT*Math.PI)*100,rest,p.facingLeft);
   }
 
   private updateParrots(delta: number) {
@@ -5147,7 +5178,7 @@ export class GameManager {
     g.fillEllipse(wingOpen * 5, 3, wingOpen * 6, 5);
     // body
     g.fillStyle(0x222222); g.fillEllipse(0, 0, 2.5, 9);
-    g.setPosition(bf.px, bf.py).setScale(0.35);
+    g.setPosition(bf.px, this.relief.project(bf.px,bf.py)).setScale(0.35);
   }
 
   private updateButterflies(delta: number) {
@@ -5241,7 +5272,7 @@ export class GameManager {
     // tail
     g.lineStyle(1.5, 0x8a7060, alpha);
     g.beginPath(); g.moveTo(-f * 7, 1); g.lineTo(-f * 15, 5); g.strokePath();
-    g.setPosition(rat.px, rat.py);
+    g.setPosition(rat.px, this.relief.project(rat.px,rat.py));
   }
 
   private updateRats(delta: number) {

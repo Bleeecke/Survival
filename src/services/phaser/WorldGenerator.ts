@@ -1,3 +1,5 @@
+import { sculptIsland, baySpawn } from './SculptIsland';
+import { arrangeEcology } from './IslandEcology';
 import { widenRamps } from './RampLayout';
 import { ISLAND_RESOURCE_CLUSTERS, ISLAND_RESOURCE_LAYOUT } from '../../data/islandResources';
 import { resolveIslandSettings } from '../../data/islandConfig';
@@ -11,6 +13,8 @@ import { SeededRandom } from '../../utils/random';
 
 
 export class WorldGenerator {
+  private readonly version: 2 | 3;
+  constructor(version: 2 | 3 = 3) { this.version=version; }
   private settings = resolveIslandSettings();
   private readonly plants = new Set(['wood', 'berry_bush', 'sticks', 'coconut', 'herbs', 'fiber', 'grass_tuft', 'mushroom', 'exotic_fruit', 'vine', 'rubber_tree', 'cacao_tree', 'pandanus', 'breadfruit_tree', 'bamboo', 'palm_tree', 'resin_tree', 'fern']);
 
@@ -24,12 +28,14 @@ export class WorldGenerator {
     const field = this.buildHeightField(width, height, rng);
 
     // === Phase 2: Project biomes onto heightfield ===
-    const tileMap: Tile[][] = this.projectBiomesOntoHeight(field, width, height, seed);
+    const tileMap: Tile[][] = this.version===3
+      ? sculptIsland(field,width,height,seed,this.settings,this.makeTile.bind(this),this.noise.bind(this))
+      : this.projectBiomesOntoHeight(field, width, height, seed);
 
     this.normalizeElevationSteps(tileMap, width, height);
 
     // === Phase 3: Find spawn (needed before ramp placement) ===
-    const { spawnX, spawnY } = this.findSouthBeachSpawn(tileMap, width, height);
+    const { spawnX, spawnY } = (this.version===3 && baySpawn(tileMap)) || this.findSouthBeachSpawn(tileMap, width, height);
 
     // === Phase 4: Place ramps at cliff edges ===
     this.placeRamps(tileMap, width, height);
@@ -50,7 +56,7 @@ export class WorldGenerator {
     // Recheck reachability after preparing the spawn area.
     this.verifyConnectivity(tileMap, width, height, spawnX, spawnY);
 
-    const resources = this.generateScattered(tileMap, rng);
+    let resources = this.generateScattered(tileMap, rng);
     this.generateClusters(resources, tileMap, rng, spawnX, spawnY);
     this.generateSticks(resources, tileMap, rng);
     this.generateLargeTrees(resources, tileMap, rng, spawnX, spawnY);
@@ -82,8 +88,9 @@ export class WorldGenerator {
 
     const shipwreck = this.generateShipwreck(tileMap, spawnX, spawnY, rng);
     widenRamps(tileMap);
+    if(this.version===3) resources=arrangeEcology(tileMap,resources,seed,spawnX,spawnY,this.settings.vegetationDensity);
 
-    return { seed, width, height, tileMap, resources, structures: [], droppedItems: [], spawnX, spawnY, shipwreck, generation: { version: 2, settings: { ...this.settings } } };
+    return { seed, width, height, tileMap, resources, structures: [], droppedItems: [], spawnX, spawnY, shipwreck, generation: { version: this.version, settings: { ...this.settings } } };
   }
 
   // ── Heightfield: Diamond-Square + tectonic seams + island mask ──────
@@ -264,6 +271,7 @@ export class WorldGenerator {
         if (type === 'impassable') type = 'mountain';
         if (limit === 1 && ['mountain', 'hills'].includes(type)) type = 'grass';
         tiles[y][x] = this.makeTile(x, y, type, limit);
+        if(tile.landscape) tiles[y][x].landscape=tile.landscape;
       }
     }
   }
@@ -641,6 +649,15 @@ export class WorldGenerator {
       [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
     }
 
+    if(this.version===3){
+      // A grounded hull in the shallows on the western side of the landing.
+      const cost=(p:{x:number;y:number})=>Math.hypot(p.x-sx+4,p.y-sy-2)
+        + ([-1,0,1].every(dx=>tileMap[p.y]?.[p.x+dx]?.type==='water')?0:8);
+      candidates.sort((a,b)=>cost(a)-cost(b));
+      const first=candidates[0];
+      candidates.splice(1,candidates.length,...candidates.slice(1).filter(p=>Math.hypot(p.x-first.x,p.y-first.y)>2.6)
+        .sort((a,b)=>Math.hypot(b.x-sx,b.y-sy)-Math.hypot(a.x-sx,a.y-sy)));
+    }
     let placed = 0;
     for (const c of candidates) {
       if (placed >= 6) break;

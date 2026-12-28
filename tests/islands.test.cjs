@@ -21,7 +21,7 @@ test('seed and resolved settings reproduce terrain, ramps, resources and spawn',
   const world = generate(42);
   assert.equal(hash(new WorldGenerator().generate(42, world.generation.settings)), hash(world));
   assert.notEqual(hash(generate(137).tileMap), hash(world.tileMap));
-  assert.equal(world.generation.version, 2);
+  assert.equal(world.generation.version, 3);
   assert.notEqual(world.generation.settings, ISLAND_DEFAULTS);
 });
 
@@ -114,7 +114,7 @@ test('debug ore block requires an explicit opt-in', () => {
 test('save restoration preserves the original generator and player changes', () => {
   const legacy = new LegacyWorldGenerator().generate(42);
   assert.equal(hash(legacy.tileMap), '5271ca6e60eb9c393b6dac789a710131f4ce8f7f409ac2c4c23697799d9ef773');
-  for (const world of [legacy, generate(42, ISLAND_PRESETS.gentle)]) {
+  for (const world of [legacy, new WorldGenerator(2).generate(42), generate(42, ISLAND_PRESETS.gentle)]) {
     const save = structuredClone(world);
     save.resources[0].quantity = 0;
     save.structures = [{ id: 'test-shelter', type: 'palm_shelter', x: save.spawnX, y: save.spawnY, health: 77, maxHealth: 100 }];
@@ -156,4 +156,23 @@ test('invalid settings and unsupported save versions fail before generating a wo
   assert.throws(() => restoreWorld({ generation: { version: 99 }, seed: 42 }), /Version/);
   assert.throws(() => restoreWorld({ ...generate(42), width: 123 }), /Kartengröße/);
   assert.throws(() => restoreWorld({ ...generate(42), generation: { version: 2, settings: {} } }), /unvollständig/);
+});
+
+test('the island tour follows the playable coastline and leaves fords clear',()=>{
+  const world=generate(2026);
+  const tiles=world.tileMap.flat();
+  assert.equal(tiles.filter(t=>t.landscape==='falls').length,9);
+  for(const feature of ['river','ford','rock','lagoon','reef']){
+    assert.ok(tiles.some(t=>t.landscape===feature),feature);
+  }
+  assert.ok(world.shipwreck.some(p=>p.type==='hull' && world.tileMap[p.y][p.x].type==='water'));
+  const fords=tiles.filter(t=>t.landscape==='ford');
+  assert.ok(fords.every(t=>t.walkable && !world.resources.some(r=>r.x===t.x && r.y===t.y)));
+  assert.ok(tiles.filter(t=>t.elevation===4).every(t=>t.y<world.height*.6));
+  const {islandTour}=require('../src/services/phaser/islandTour.ts');
+  for(const key of ['fall','pass','furt','lagune','klippe']){
+    const spot=islandTour(key);
+    assert.ok(world.tileMap[spot.spawnY][spot.spawnX].walkable,key);
+    assert.ok(!world.resources.some(r=>r.x===spot.spawnX && r.y===spot.spawnY),key);
+  }
 });

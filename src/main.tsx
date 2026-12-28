@@ -5,7 +5,7 @@ import { playStudioIntro } from './studioIntro'
 
 async function start() {
   const query = new URLSearchParams(location.search)
-  const intro = query.has('lager') || query.has('hang') || query.has('ernte') || query.has('inventar') ? null : playStudioIntro()
+  const intro = query.has('insel') || query.has('lager') || query.has('hang') || query.has('ernte') || query.has('inventar') ? null : playStudioIntro()
   const app = import('./App.tsx')
   try {
     const [{ default: App }] = await Promise.all([app, intro?.finished])

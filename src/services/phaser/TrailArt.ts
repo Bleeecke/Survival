@@ -84,10 +84,10 @@ export function buildTrails(tiles: Tile[][], resources: WorldResource[]): TrailS
   return [...segments.values()];
 }
 
-export function drawTrails(g: Phaser.GameObjects.Graphics, trails: TrailSegment[], x0: number, y0: number, x1: number, y1: number, size: number) {
+export function drawTrails(g: Phaser.GameObjects.Graphics, trails: TrailSegment[], x0: number, y0: number, x1: number, y1: number, size: number, relief?:import('./Relief').Relief) {
   const point = (p: Point) => ({
     x: (p.x + 0.5) * size + (artHash(p.x, p.y, 81) % 5 - 2),
-    y: (p.y + 0.5) * size + (artHash(p.x, p.y, 82) % 5 - 2),
+    y: (p.y + 0.5) * size - (relief?.tile(p.x,p.y)??0) + (artHash(p.x, p.y, 82) % 5 - 2),
   });
   for (const trail of trails) {
     const { from, to, biome, fade } = trail;

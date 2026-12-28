@@ -128,12 +128,13 @@ test('leaf bedding stays below the player from north, south and on the same tile
   const js = ts.transpileModule(`class Preview { ${methods.join('\n')} }`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const preview = new Function('TS', 'paintStructure', `${js}; return new Preview();`)(32, () => false);
   Object.assign(preview, {
-    scene: { add: { graphics: () => ({ setDepth(depth) { this.depth = depth; }, setData() {} }) } },
-    structureObjects: new Map(), drawStructure() {},
+    scene: { add: { graphics: () => ({ setDepth(depth) { this.depth = depth; }, setY(y){this.y=y;}, setData() {} }) } },
+    tileLift:()=>42, structureObjects: new Map(), drawStructure() {},
   });
   for (const y of [1, 10, 100]) {
     preview.createStructureObject({ id: 'bed', type: 'sleeping_spot', x: 5, y });
     const bed = preview.structureObjects.get('bed');
+    assert.equal(bed.y,-42);
     assert.ok(bed.depth > 0, 'bedding must remain above the terrain');
     for (const playerY of [y - 1, y, y + 1]) assert.ok(bed.depth < playerY * 1000 + 3);
     preview.createStructureObject({ id: 'shelter', type: 'palm_shelter', x: 5, y });
@@ -228,8 +229,9 @@ test('persistent construction art survives task cancellation and culls offscreen
   const preview = new Function('useWorldStore', 'drawConstruction', 'TS', js+';return new Preview();')(
     { getState: () => state }, (...args) => { draws.push(args); args[0].parts.push('site'); }, 32);
   const g = Object.assign(new ArtGraphics(), { setVisible(value) { this.visible = value; } });
-  Object.assign(preview, { constructionGraphics: g, constructionArtKey: '', isInViewport: () => true });
+  Object.assign(preview, { tileLift:()=>42, constructionGraphics: g, constructionArtKey: '', isInViewport: () => true });
   preview.updateConstructionArt();
+  assert.equal(draws[0][2],3*32-42);
   assert.equal(draws[0][5], 0.2);
   preview.updateConstructionArt();
   assert.equal(draws.length, 1);
@@ -562,7 +564,7 @@ test('island sound selects footsteps, limits tool cadence and fades with distanc
 const { GroundCollision } = require('../src/services/phaser/GroundCollision.ts');
 
 function testGround(resources = [], structures = []) {
-  const tileMap = Array.from({length:9}, () => Array.from({length:9}, () => ({walkable:true, elevation:1})));
+  const tileMap = Array.from({length:9}, (_,y) => Array.from({length:9}, (_,x) => ({x,y,walkable:true, elevation:1})));
   const world = { width:9, tileMap, resources, structures };
   const collision = new GroundCollision();
   collision.rebuild(world);
@@ -693,4 +695,71 @@ test('canopy checks leaf pixels, fades for 250 ms and restores the original text
   canopy.reveal(tree,100,120,250);
   assert.equal(tree.texture,source);
   assert.ok(removed);
+});
+
+test('one nearby find is labelled, empty plants and ordinary trees stay quiet',()=>{
+  const {closestLabel,clickableResource}=require('../src/services/phaser/IslandLoot.ts');
+  for(const type of ['berry_bush','exotic_fruit','cacao_tree','breadfruit_tree','palm_tree']){
+    assert.ok(clickableResource({type,quantity:1}));
+    assert.equal(clickableResource({type,quantity:0}),false);
+  }
+  assert.equal(clickableResource({type:'wood',quantity:1}),false);
+  const items=[1.4,1,0].map((x,i)=>({x,y:0,id:String(i),quantity:i===2?0:1}));
+  assert.equal(closestLabel(items,0,0),'1');
+  assert.equal(closestLabel(items,6,0),'');
+});
+test('click harvest can stop beside a solid fruit tree',()=>{
+  const tree={x:4,y:4,type:'exotic_fruit',quantity:2};
+  const {collision}=testGround([tree]);
+  const path=collision.approach({x:48,y:144},tree);
+  assert.deepEqual(path.at(-1),{x:112,y:144});
+});
+
+test('turtles stay whole and anchored when startled in either direction',()=>{
+  const {drawBeachAnimal}=require('../src/services/phaser/IslandActors.ts');
+  for(const facingLeft of [true,false]){
+    const sprite={
+      texture:{key:'island-actors'},frame:{name:15},depth:3,
+      setPosition(x,y){this.xy=[x,y];return this},setVisible(){return this},
+      setFrame(name){this.frame.name=name;return this},
+      setFlipX(value){this.flip=value;return this},
+      setDisplaySize(w,h){this.size=[w,h];return this},
+      setCrop(...args){assert.equal(args.length,0,'no rectangular clipping')}
+    };
+    const g={scene:{textures:{exists:()=>true},add:{image:()=>sprite}},depth:3,visible:true,
+      once(){},setPosition(){},fillStyle(){return this},fillEllipse(){return this}};
+    for(const state of ['wander','hiding','idle']){
+      assert.ok(drawBeachAnimal({px:80,py:90,stateTimer:500,state,facingLeft,g},'turtle'));
+      assert.deepEqual(sprite.size,[36,36]);
+      assert.deepEqual(sprite.xy,[80,90]);
+      assert.equal(sprite.flip,facingLeft);
+      assert.equal(sprite.frame.name,state==='wander'?17:15);
+    }
+  }
+});
+
+const {Relief,rise}=require('../src/services/phaser/Relief.ts');
+test('a hillside projects its full vertical rise and a continuous walkable ramp',()=>{
+  const {world}=testGround();
+  for(const row of world.tileMap)for(const tile of row)tile.elevation=tile.y<4?2:1;
+  world.tileMap[3][4].isRamp=true;
+  const r=new Relief(world.tileMap);
+  assert.equal(r.tile(4,2),rise);
+  assert.equal(r.tile(4,5),0);
+  assert.ok(Math.abs(r.lift(144,128)-rise/2)<3);
+  assert.equal(r.project(144,144)-r.project(144,112),32+rise);
+});
+test('screen picking inverts steep slopes and adjoining cached patches agree',()=>{
+  const {world}=testGround();
+  for(const row of world.tileMap)for(const t of row)t.elevation=Math.min(4,1+Math.min(t.y,8-t.y,t.x,8-t.x));
+  const r=new Relief(world.tileMap);
+  for(let x=0;x<288;x+=7)for(let y=0;y<287;y+=1.75){
+    assert.ok(r.project(x,y)<r.project(x,y+1));
+    assert.ok(Math.abs(r.ground(x,r.project(x,y))-y)<.003);
+  }
+  const left=r.mesh(0,0,128),right=r.mesh(128,0,128);
+  for(let j=0;j<left.n;j++){
+    const a=5*(j*left.n+left.n-2),b=5*(j*right.n+1);
+    assert.deepEqual(left.points.slice(a,a+5),right.points.slice(b,b+5));
+  }
 });

@@ -46,6 +46,10 @@ export function islandDistances(field: Float32Array, w: number, h: number, setti
   });
   const threshold = quantile(coast, 1 - settings.landFraction);
   const land = Uint8Array.from(coast, (v, i) => v > threshold && i % w > 1 && i % w < w - 2 && Math.floor(i / w) > 1 && Math.floor(i / w) < h - 2 ? 1 : 0);
+  return mainlandDistances(land,w,h);
+}
+
+export function mainlandDistances(land: Uint8Array, w:number, h:number) {
   const neighbors = (i: number) => [i % w ? i - 1 : -1, i % w < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < w * (h - 1) ? i + w : -1];
   const seen = new Uint8Array(land.length);
   let largest: number[] = [];
