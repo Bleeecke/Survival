@@ -33,7 +33,7 @@ export default function MainMenu() {
   const resetTutorial   = useTutorialStore(s => s.resetTutorial);
   const hasSave         = !!useWorldStore(s => s.world);
 
-  const handleNewGame = async (camp = false) => {
+  const handleNewGame = async (camp = false, hillside = false) => {
     if (creating) return;
     setCreating(true);
     let world;
@@ -41,7 +41,7 @@ export default function MainMenu() {
       const text = islandSeed.trim();
       if (text && !/^\d+$/.test(text)) throw new Error('Bitte einen nichtnegativen ganzzahligen Seed eingeben oder das Feld leer lassen.');
       const seed = text ? Number(text) : Math.floor(Math.random() * 1_000_000);
-      world = camp ? (await import('../../services/phaser/beachCamp')).beachCamp() : new WorldGenerator().generate(seed, islandSettings);
+      world = camp ? (await import('../../services/phaser/beachCamp')).beachCamp(hillside) : new WorldGenerator().generate(seed, islandSettings);
       setGenerationError('');
     } catch (error) {
       setGenerationError(error instanceof Error ? error.message : 'Die Insel konnte nicht erstellt werden.');
@@ -49,7 +49,7 @@ export default function MainMenu() {
       return;
     }
     try {
-      await createNewGame(camp ? 'Strandlager' : saveName, () => {
+      await createNewGame(hillside ? 'Aufgang' : camp ? 'Strandlager' : saveName, () => {
         resetGame();
         useCraftingStore.setState({ job: null, failures: {}, message: '' });
         resetPlayer();
@@ -78,10 +78,11 @@ export default function MainMenu() {
 
   const started = useRef(false);
   useEffect(() => {
-    if (started.current || !new URLSearchParams(location.search).has('lager')) return;
+    const query = new URLSearchParams(location.search);
+    if (started.current || !(query.has('lager') || query.has('hang'))) return;
     started.current = true;
     history.replaceState(null, '', location.pathname);
-    void handleNewGame(true);
+    void handleNewGame(true, query.has('hang'));
   }, []);
 
   const handleLoadGame = () => {

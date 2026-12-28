@@ -521,3 +521,40 @@ test('rendered camp art follows depth and cleans up its sprite on removal', () =
   assert.ok(removed);
   assert.equal(paintStructure(g,'water_container',10,20),false);
 });
+
+test('hillside preview starts below an actual two-tile uphill crossing', () => {
+  const { beachCamp } = require('../src/services/phaser/beachCamp.ts');
+  const w = beachCamp(true);
+  const x = w.spawnX, y = w.spawnY;
+  const paths = collectCliffEdges(w.tileMap, x-2,y-3,x+3,y).filter(e => e.ramp && e.side===2);
+  assert.deepEqual(paths.map(e => e.x), [x,x+1]);
+  assert.ok(paths.every(e => e.y===y-2 && e.difference===1));
+  assert.ok(w.tileMap[y][x].walkable);
+  assert.ok(!w.resources.some(r => r.x===x && r.y<=y && r.y>=y-2));
+});
+
+test('island sound selects footsteps, limits tool cadence and fades with distance, night and pause', () => {
+  const source = fs.readFileSync(require.resolve('../src/services/game/IslandAudio.ts'), 'utf8');
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const { IslandAudio, stepFor } = new Function('require','exports',js+';return exports;')(()=>({}),{});
+  assert.equal(stepFor('beach',false),'sand');
+  assert.equal(stepFor('dense_jungle',false),'leaves');
+  assert.equal(stepFor('forest',true),'grass');
+  const audio = new IslandAudio();
+  const param = () => ({ setTargetAtTime(v){this.value=v} });
+  audio.output={context:{currentTime:0},gain:param()};
+  for (const key of ['sea','forest','night','fire']) audio.channels.set(key,{gain:{gain:param()},pan:{pan:param()}});
+  const level = key => audio.channels.get(key).gain.gain.value;
+  const world = { tileMap:[], structures:[{type:'campfire',fuel:2,x:1,y:0}] };
+  audio.update(0,world,0,0,1,0,false);
+  assert.ok(level('sea')>0 && level('fire')>0 && level('forest')>0 && level('night')===0);
+  audio.update(500,world,15,0,0,1,false);
+  assert.ok(level('sea')===0 && level('fire')===0 && level('forest')===0 && level('night')>0);
+  audio.quiet();
+  assert.equal(audio.output.gain.value,0);
+  const hits=[];
+  audio.play = a => hits.push(a);
+  for (const t of [0,20,50,1000]) audio.work(t,true,'palm_shelter');
+  audio.work(2000,false,'flint_knife');
+  assert.deepEqual(hits,['hammer','hammer','stone']);
+});

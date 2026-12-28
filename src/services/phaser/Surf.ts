@@ -1,19 +1,16 @@
 import type Phaser from 'phaser';
 import type { Tile } from '../../types/world';
 import { artHash, isLowShore } from './TerrainArt';
-import { musicManager } from '../MusicManager';
 import { IslandSurface } from './IslandSurface';
 
 const adjacent = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
 
-/** A single swell drives shoreline foam and the filtered surf noise. */
+/** A single swell drives shoreline foam and the shoreline distance mix. */
 export class Surf {
   readonly surface = new IslandSurface();
   private time = 0;
   private nextFrame = 0;
-  private noise?: AudioBufferSourceNode;
-  private filter?: BiquadFilterNode;
-  private level?: GainNode;
+  proximity = 0;
 
   update(g: Phaser.GameObjects.Graphics, tiles: Tile[][], size: number, px: number, py: number, delta: number) {
     this.time += delta;
@@ -55,41 +52,6 @@ export class Surf {
         }
       }
     }
-    this.mix(Math.max(0, 1 - distance / 11), 0.5 + 0.5 * Math.sin(phase));
-  }
-
-  private mix(near: number, swell: number) {
-    if (!near && !this.noise) return;
-    const output = musicManager.effects;
-    if (!output) return;
-    const ctx = output.context;
-    if (!this.noise) {
-      const buffer = ctx.createBuffer(2, ctx.sampleRate * 4, ctx.sampleRate);
-      for (let channel = 0; channel < 2; channel++) {
-        const data = buffer.getChannelData(channel);
-        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-      }
-      this.noise = ctx.createBufferSource();
-      this.noise.buffer = buffer;
-      this.noise.loop = true;
-      this.filter = ctx.createBiquadFilter();
-      this.filter.type = 'lowpass';
-      this.filter.Q.value = -4;
-      this.level = ctx.createGain();
-      this.level.gain.value = 0;
-      this.noise.connect(this.filter).connect(this.level).connect(output);
-      this.noise.start();
-    }
-    this.filter?.frequency.setTargetAtTime(340 + swell ** 2 * 1600, ctx.currentTime, 0.28);
-    this.level?.gain.setTargetAtTime(near * (0.13 + swell * 0.22), ctx.currentTime, 0.4);
-  }
-
-  quiet() {
-    if (this.level) this.level.gain.setTargetAtTime(0, this.level.context.currentTime, 0.08);
-  }
-
-  destroy() {
-    this.noise?.stop();
-    this.level?.disconnect();
+    this.proximity = Math.max(0, 1 - distance / 11);
   }
 }

@@ -4,7 +4,8 @@ import './index.css'
 import { playStudioIntro } from './studioIntro'
 
 async function start() {
-  const intro = new URLSearchParams(location.search).has('lager') ? null : playStudioIntro()
+  const query = new URLSearchParams(location.search)
+  const intro = query.has('lager') || query.has('hang') ? null : playStudioIntro()
   const app = import('./App.tsx')
   try {
     const [{ default: App }] = await Promise.all([app, intro?.finished])

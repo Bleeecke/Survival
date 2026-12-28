@@ -1,3 +1,4 @@
+import { paintRidges } from './RidgeArt';
 import type Phaser from 'phaser';
 import type { Tile } from '../../types/world';
 import { artHash } from './TerrainArt';
@@ -5,12 +6,14 @@ import { artHash } from './TerrainArt';
 const ATLAS = 'island-ground';
 const SIDE = 4; // cells per cached patch
 export function preloadTerrain(scene: Phaser.Scene) {
+  scene.load.image('island-ridges', '/island/terrain/ridge.webp');
   scene.load.image(ATLAS, '/island/terrain/ground.webp');
 }
 
 type Crest = { x: number; y: number; nx: number; ny: number };
 type Patch = { texture: Phaser.Textures.CanvasTexture; image: Phaser.GameObjects.Image; foam: Crest[] };
 interface Ground {
+  relief: number;
   water: number;
   sand: number;
   jungle: number;
@@ -45,13 +48,23 @@ function ground(tiles: Tile[][], x: number, y: number): Ground {
   const type = tiles[y]?.[x]?.type ?? 'water';
   let water = type === 'water' ? 0.58 : 0;
   let depth = 1;
+  let relief = 0;
+  const tile = tiles[y]?.[x];
   for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
     const neighbor = tiles[y + dy]?.[x + dx]?.type ?? 'water';
+    // Shade the lower slope and catch light on the upper rim. Bilinear
+    // interpolation below keeps this continuous across patch boundaries.
+    const other = tiles[y+dy]?.[x+dx];
+    if (tile && other && type !== 'water' && neighbor !== 'water' && Math.abs(dx)+Math.abs(dy)===1) {
+      const diff = tile.elevation-other.elevation;
+      const weight = tile.isRamp || other.isRamp ? .5 : 1;
+      relief += weight * (diff > 0 ? .12 : diff < 0 ? -.21 : 0);
+    }
     if (neighbor !== 'water') depth = Math.min(depth, Math.sqrt(dx * dx + dy * dy) / 5);
     else if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && (dx || dy)) water += dx && dy ? 0.025 : 0.08;
   }
   return {
-    water, depth,
+    water, depth, relief:Math.max(-.25,Math.min(.16,relief)),
     sand: +(type === 'beach' || type === 'sand' || type === 'water'),
     jungle: type === 'sparse_forest' ? 0.45 : type === 'forest' || type === 'dense_jungle' ? 1 : type === 'tall_grass' ? 0.2 : 0,
     stone: type === 'hills' ? 0.46 : +(type === 'rock' || type === 'impassable' || type === 'mountain'),
@@ -61,7 +74,7 @@ function ground(tiles: Tile[][], x: number, y: number): Ground {
 // CPU-composite only newly exposed patches. All samples (including the overlap
 // used for linear filtering) are in world coordinates, independent of camera.
 function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: number,
-               scale: number, atlas: ImageData) {
+               scale: number, atlas: ImageData, ridges: HTMLImageElement) {
   const { texture, foam } = patch;
   foam.length = 0;
   const stride = size * scale;
@@ -131,7 +144,8 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
         const rough = ripple * 2 + (n - 0.5) * 0.1 + (src[s+1] - 140) / 700;
         const shore = clamp((sand - 0.33 - rough) * 3);
         const woods = clamp(jungle + rough * 0.4);
-        const slope = 0.97 + 0.08 * (offsets[base+5] * cos49 + offsets[base+6] * sin49);
+        const light = mix(mix(a.relief,b.relief,u),mix(c.relief,d.relief,u),v);
+        const slope = 0.97 + light + 0.08 * (offsets[base+5] * cos49 + offsets[base+6] * sin49);
         const dry = s + 4 * half;
         const leaves = dry + ocean;
         const rock = src[leaves+1] * 0.55 + src[dry+1] * 0.4;
@@ -143,6 +157,7 @@ function paint(patch: Patch, tiles: Tile[][], tx: number, ty: number, size: numb
     }
   }
   texture.context.putImageData(pixels, 0, 0);
+  paintRidges(texture.context, ridges, tiles, tx, ty, SIDE, size, scale);
   texture.refresh();
 }
 
@@ -152,7 +167,7 @@ export class IslandSurface {
   private scale = 1;
   private serial = 0;
   render(scene: Phaser.Scene, tiles: Tile[][], size: number, x0: number, y0: number, x1: number, y1: number) {
-    if (!scene.textures.exists(ATLAS) || !scene.cameras.main.worldView.width) return false;
+    if (!scene.textures.exists('island-ridges') || !scene.textures.exists(ATLAS) || !scene.cameras.main.worldView.width) return false;
     if (!this.atlas) {
       const source = scene.textures.get(ATLAS).getSourceImage() as HTMLImageElement;
       const canvas = document.createElement('canvas');
@@ -196,7 +211,7 @@ export class IslandSurface {
           patch = { texture, image, foam: [] };
         }
         patch.image.setPosition(x * size - 1 / this.scale, y * size - 1 / this.scale);
-        paint(patch, tiles, x, y, size, this.scale, this.atlas);
+        paint(patch, tiles, x, y, size, this.scale, this.atlas, scene.textures.get('island-ridges').getSourceImage() as HTMLImageElement);
         this.patches.set(id, patch);
       }
     }

@@ -28,7 +28,7 @@ import { WORLD_CONFIG, DAY_DURATION_MS } from '../../data/worldConfig';
 import { restoreWorld } from './restoreWorld';
 import { RAIN_KNOWLEDGE_GRANTS } from '../../data/knowledge';
 import { useTutorialStore } from '../../store/tutorialStore';
-import { FootstepAudio } from '../game/FootstepAudio';
+import { IslandAudio, stepFor } from '../game/IslandAudio';
 import { GATHER_SKILL_XP } from '../../types/skills';
 import { TOOL_DAMAGE_ON_GATHER, SPEAR_DAMAGE_PER_HIT } from '../../data/toolDurability';
 import { calcWeight, MAX_CARRY_KG } from '../../data/weights';
@@ -225,7 +225,7 @@ export class GameManager {
   private surf = new Surf();
   private surfGraphics?: Phaser.GameObjects.Graphics;
   private gullCalls: Howl[] = [];
-  private footstepAudio = new FootstepAudio();
+  private sounds = new IslandAudio();
   private footstepAccum = 0;          // accumulated distance since last step
   private readonly STEP_DISTANCE = 22; // px between footstep sounds
 
@@ -464,7 +464,7 @@ export class GameManager {
     // Pause/resume GameLoop when store isPaused changes
     this.gameUnsubscribe = useGameStore.subscribe((state, prev) => {
       if (state.isPaused !== prev.isPaused) {
-        if (state.isPaused) { this.gameLoop.pause(); this.surf.quiet(); }
+        if (state.isPaused) { this.gameLoop.pause(); this.sounds.quiet(); }
         else if (!document.hidden) this.gameLoop.resume();
       }
     });
@@ -503,7 +503,7 @@ export class GameManager {
 
   private onVisibilityChange = () => {
     if (document.hidden) {
-      this.surf.quiet();
+      this.sounds.quiet();
       this.game?.loop.sleep();
       this.gameLoop.pause();
     } else {
@@ -545,7 +545,7 @@ export class GameManager {
     }
     if (!textured) this.renderTileBlendingViewport(g, world, tx0, ty0, tx1, ty1);
     drawTrails(g, this.trails, tx0, ty0, tx1, ty1, TS);
-    this.renderCliffFaces(g, world, tx0, ty0, tx1, ty1);
+    if (!textured) this.renderCliffFaces(g, world, tx0, ty0, tx1, ty1);
 
     this.lastTileViewTx = Math.floor(cam.worldView.x / TS);
     this.lastTileViewTy = Math.floor(cam.worldView.y / TS);
@@ -1940,6 +1940,7 @@ export class GameManager {
     const carrying = !!siteId && findSite(siteId)?.phase === 'carry';
     const working = !waking && !this.isMoving && !!job && job.elapsed < job.duration && !message && !carrying;
     const now = this.scene.time.now;
+    if (working && !useGameStore.getState().showSleepMenu) this.sounds.work(now, !!job.building, job.recipeId);
     const gather = !this.isMoving && !waking
       ? Math.max(0, Math.min(1, 1 - (this.gatherPoseUntil - now) / GATHER_POSE_MS))
       : 0;
@@ -2574,6 +2575,9 @@ export class GameManager {
     {
       const { x, y } = usePlayerStore.getState().player;
       if (this.surfGraphics && this.cachedWorld) this.surf.update(this.surfGraphics, this.cachedWorld.tileMap, TS, x, y, delta);
+      const world = useWorldStore.getState().world;
+      if (world) this.sounds.update(this.scene.time.now, world, this.playerPx/TS, this.playerPy/TS,
+        this.surf.proximity, this.getNightFactor(elapsed), this.isRaining);
       const sight = this.getSightRadius(elapsed);
       if (tick || state.isAwakening && !awakening) this.markExplored(x, y, sight);
       this.updateFog(x, y, sight);
@@ -3678,12 +3682,9 @@ export class GameManager {
     this.isSprinting = this.isMoving && isSprinting;
     this.footstepAccum += distMoved;
     if (this.footstepAccum >= this.STEP_DISTANCE) {
-      this.footstepAccum = 0;
-      const tileType = useWorldStore.getState().getTile(
-        Math.floor(this.playerPx / TS),
-        Math.floor(this.playerPy / TS)
-      )?.type ?? 'grass';
-      this.footstepAudio.play(FootstepAudio.surface(tileType));
+      this.footstepAccum %= this.STEP_DISTANCE;
+      const tile = worldState.getTile(Math.round(this.playerPx / TS), Math.round(this.playerPy / TS));
+      this.sounds.play(stepFor(tile?.type ?? 'grass', !!tile?.isRamp), this.isSprinting);
     }
 
     // Direction from dominant axis
@@ -4240,10 +4241,6 @@ export class GameManager {
                    : resource.type === 'cacao_tree'         ? 'food'
                    : resource.type;
 
-    // Mining sound for hard materials
-    const isMineType = ['stone', 'iron_ore', 'obsidian', 'granite'].includes(resource.type);
-    if (isMineType) this.playMiningSound(resource.type === 'obsidian' || resource.type === 'iron_ore');
-
     // Always 1 per click
     const amount = Math.min(1, resource.quantity);
     if (addToInventory(giveType, amount)) {
@@ -4275,6 +4272,9 @@ export class GameManager {
       }
 
       // Award gather skill XP
+      const mining = ['stone', 'iron_ore', 'obsidian', 'granite'].includes(resource.type);
+      const chopping = action !== 'coconut' && ['wood','large_tree','palm_tree','bamboo','banyan_tree'].includes(resource.type);
+      this.sounds.play(mining ? 'stone' : chopping ? 'axe' : 'gather');
       this.gatherPoseUntil = (this.scene?.time.now ?? 0) + GATHER_POSE_MS;
       const gatherGrant = GATHER_SKILL_XP[giveType] ?? GATHER_SKILL_XP[resource.type];
       if (gatherGrant) {
@@ -4478,37 +4478,6 @@ export class GameManager {
     useGameStore.getState().setHoveredResource(res);
   }
 
-  // ── Mining sound (Web Audio API, no asset files needed) ──────────
-
-  private playMiningSound(hard = false) {
-    try {
-      const ctx = Howler.ctx;
-      // Impact thud
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(hard ? 320 : 220, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(hard ? 60 : 40, ctx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.28, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
-      osc.connect(gain); gain.connect(musicManager.effects!);
-      osc.start(); osc.stop(ctx.currentTime + 0.18);
-      // Metallic noise burst
-      const sr = ctx.sampleRate;
-      const buf = ctx.createBuffer(1, Math.floor(sr * 0.06), sr);
-      const d = buf.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1);
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      const g2 = ctx.createGain();
-      g2.gain.setValueAtTime(hard ? 0.18 : 0.12, ctx.currentTime);
-      g2.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.06);
-      src.connect(g2); g2.connect(musicManager.effects!);
-      src.start();
-
-    } catch (_) {}
-  }
-
   // ── Floating text popup ───────────────────────────────────────────
 
   private spawnFloatingText(text: string, tx: number, ty: number, color = '#ffffff') {
@@ -4558,10 +4527,9 @@ export class GameManager {
     this.seagulls.forEach(a => a.g.destroy()); this.seagulls = [];
     this.butterflies.forEach(a => a.g.destroy()); this.butterflies = [];
     this.rats.forEach(a => a.g.destroy()); this.rats = [];
-    this.surf.destroy();
+    this.sounds.destroy();
     this.rainAudioNode?.stop();
     this.gullCalls.forEach(call => call.unload());
-    this.footstepAudio.destroy();
   }
 
   // ── Boars ─────────────────────────────────────────────────────────
