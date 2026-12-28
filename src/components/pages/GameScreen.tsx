@@ -219,7 +219,7 @@ export default function GameScreen() {
               <Fragment key={label}>
                 {index===3 && <QuickSlots useSlot={activateQuickSlot}/>}
                 <button title={label} aria-label={label} onClick={action} aria-pressed={active} className="socket">
-                  {index===3 ? <ResourceIcon id="shelter" size={60}/> : <span style={{backgroundImage:'url(/island/dock.webp)',backgroundSize:'300% 300%',backgroundPosition:(index%3*50)+'% '+Math.floor(index/3)*50+'%'}} />}
+                  {index===3 ? <ResourceIcon id="shelter" size={60}/> : <span style={{backgroundImage:'url(./island/dock.webp)',backgroundSize:'300% 300%',backgroundPosition:(index%3*50)+'% '+Math.floor(index/3)*50+'%'}} />}
                 </button>
               </Fragment>
             ))}

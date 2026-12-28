@@ -48,7 +48,7 @@ const art: Record<string, Art> = {
 
 export function preloadFlora(scene: Phaser.Scene) {
   for (const id of ['canopy', 'trees', 'items']) {
-    scene.load.image('flora-' + id, '/island/flora/' + id + '.webp');
+    scene.load.image('flora-' + id, './island/flora/' + id + '.webp');
   }
 }
 

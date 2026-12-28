@@ -72,4 +72,8 @@ export default defineConfig([
 ])
 ```
 
-<!-- vercel deploy test: 2026-05-30 -->
+## Serverbetrieb
+
+Der Web-Build erfolgt mit `npm run build -- --base=/survival/`. Das Verzeichnis `dist` wird unter `/survival/` ausgeliefert. Die Desktop-App verwendet den relativen Standardpfad.
+
+Testversionen vor dem Merge auf dem eigenen Testserver bereitstellen. Erst nach Freigabe des konkreten Commits und Artefakts im Chat darf der Controller den identischen Build aktivieren. Vor einem Domainwechsel Spielstände über die Spielstandverwaltung als Datei exportieren und am neuen Ort importieren.

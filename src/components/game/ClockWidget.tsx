@@ -101,7 +101,7 @@ export default function ClockWidget({ elapsedMs, day }: { elapsedMs: number; day
 
         {/* Sky background */}
         <rect width={W} height={H} fill="url(#skyGrad)" />
-        <image href="/island/title.webp" width={W} height={H} preserveAspectRatio="xMidYMid slice" opacity={isNight ? .13 : .46} />
+        <image href="./island/title.webp" width={W} height={H} preserveAspectRatio="xMidYMid slice" opacity={isNight ? .13 : .46} />
 
         {/* Horizon glow */}
         {isDawnDusk && <rect width={W} height={H} fill="url(#horizGlow)" />}

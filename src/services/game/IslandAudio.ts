@@ -29,7 +29,7 @@ export class IslandAudio {
     const output = this.output = ctx.createGain();
     output.connect(master);
     for (const name of ['actions', ...beds] as const) {
-      void fetch('/island/audio/' + name + '.mp3', { signal:this.abort.signal })
+      void fetch('./island/audio/' + name + '.mp3', { signal:this.abort.signal })
         .then(response => {
           if (!response.ok) throw new Error(response.statusText);
           return response.arrayBuffer();

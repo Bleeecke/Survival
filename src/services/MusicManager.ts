@@ -3,9 +3,9 @@ import { Howl, Howler } from 'howler';
 type Track = 'menu' | 'day' | 'night';
 
 const TRACKS: Record<Track, string> = {
-  menu:  '/music/Main.mp3',
-  day:   '/music/Day.mp3',
-  night: '/music/night.mp3',
+  menu:  './music/Main.mp3',
+  day:   './music/Day.mp3',
+  night: './music/night.mp3',
 };
 
 const FADE_MS = 3000;
@@ -114,7 +114,7 @@ class MusicManager {
     }
 
     this.introSound = new Howl({
-      src: ['/music/Salz im Mund.mp3'],
+      src: ['./music/Salz im Mund.mp3'],
       loop: false,
       volume: 0,
       html5: true,

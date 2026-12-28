@@ -20,7 +20,7 @@ const cells = new Map<string,{url:string;position:string;scale:string}>();
 for (const [sheet,ids] of Object.entries(sheets)) {
   const count = ids.length>9 ? 4 : 3;
   ids.forEach((id,index) => cells.set(id,{
-    url:'url(/island/'+sheet+'.webp)', scale:count*100+'%',
+    url:'url(./island/'+sheet+'.webp)', scale:count*100+'%',
     position:(index%count)*100/(count-1)+'% '+Math.floor(index/count)*100/(count-1)+'%',
   }));
 }

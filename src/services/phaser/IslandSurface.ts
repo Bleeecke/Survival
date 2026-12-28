@@ -6,8 +6,8 @@ import { artHash } from './TerrainArt';
 const ATLAS = 'island-ground';
 const SIDE = 4; // cells per cached patch
 export function preloadTerrain(scene: Phaser.Scene) {
-  scene.load.image('island-ridges', '/island/terrain/ridge.webp');
-  scene.load.image(ATLAS, '/island/terrain/ground.webp');
+  scene.load.image('island-ridges', './island/terrain/ridge.webp');
+  scene.load.image(ATLAS, './island/terrain/ground.webp');
 }
 
 type Crest = { x: number; y: number; nx: number; ny: number };

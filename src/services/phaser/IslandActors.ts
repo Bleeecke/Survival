@@ -8,9 +8,9 @@ const WALK = 'island-walk';
 const sprites = new WeakMap<Graphics, Phaser.GameObjects.Image>();
 
 export function preloadActors(scene: Phaser.Scene) {
-  scene.load.spritesheet('island-birds', '/island/actors/birds.webp', {frameWidth:160,frameHeight:160});
-  scene.load.spritesheet(WALK, '/island/actors/castaway.webp', { frameWidth: 112, frameHeight: 168 });
-  scene.load.spritesheet(KEY, '/island/actors/islanders.webp', { frameWidth: 160, frameHeight: 160 });
+  scene.load.spritesheet('island-birds', './island/actors/birds.webp', {frameWidth:160,frameHeight:160});
+  scene.load.spritesheet(WALK, './island/actors/castaway.webp', { frameWidth: 112, frameHeight: 168 });
+  scene.load.spritesheet(KEY, './island/actors/islanders.webp', { frameWidth: 160, frameHeight: 160 });
 }
 
 // Keep the graphics object for contact shadows, status indicators and fallback art.

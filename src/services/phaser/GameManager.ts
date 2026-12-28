@@ -281,8 +281,8 @@ export class GameManager {
       physics: { default: 'arcade', arcade: { gravity: { x: 0, y: 0 }, debug: false } },
       scene: {
         preload(this: Phaser.Scene) {
-          this.load.image('island-camp', '/island/camp.webp');
-          this.load.spritesheet('island-fire', '/island/flame.png', { frameWidth:128, frameHeight:192 });
+          this.load.image('island-camp', './island/camp.webp');
+          this.load.spritesheet('island-fire', './island/flame.png', { frameWidth:128, frameHeight:192 });
           preloadTerrain(this);
           preloadFlora(this);
           preloadActors(this);
@@ -5098,7 +5098,7 @@ export class GameManager {
   private playSeagullCry(volume: number) {
     try {
       const i = Math.random() < 0.5 ? 0 : 1;
-      const call = this.gullCalls[i] ??= new Howl({ src: [`/music/Möwe ${i + 1}.mp3`] });
+      const call = this.gullCalls[i] ??= new Howl({ src: [`./music/Möwe ${i + 1}.mp3`] });
       call.volume(volume * musicManager.volume * 0.72);
       call.rate(0.94 + Math.random() * 0.12);
       call.play();
